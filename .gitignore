@@ -1,2 +1,4 @@
 # Fragment sway généré par ansible — machine-local, jamais versionné
 dotfiles/sway/config.d/
+
+dotfiles/opencode/service.json
