@@ -1,4 +1,4 @@
-import { DELETED_PROPERTY, callLogseq, getTree } from "./logseq";
+import { DELETED_PROPERTY, callLogseq, getTree, resolveLinks } from "./logseq";
 import type { block } from "./logseq";
 import { toMarkdown } from "./markdown";
 
@@ -125,6 +125,7 @@ export async function search(query: string, signal?: AbortSignal): Promise<strin
 				break;
 			}
 		}
+		line = await resolveLinks(line, signal);
 		lines.push(`${[page, ...ancestors].join(" > ")} : ${line}`);
 	}
 	if (lines.length === 0)

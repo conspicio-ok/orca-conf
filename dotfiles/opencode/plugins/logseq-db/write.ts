@@ -113,7 +113,7 @@ async function merge(target: string, existing: block[], nodes: node[], path: str
 		await insert(target, existing, batch, codes, `ajouts sous « ${path} »`, written, signal);
 }
 
-async function writeIndex(page: string, pageUuid: string | undefined, index: indexTarget, written: string[], signal?: AbortSignal): Promise<void>
+async function writeIndex(page: string, index: indexTarget, written: string[], signal?: AbortSignal): Promise<void>
 {
 	const link = `[[${page}]]`;
 	await ensurePage(index.page, "page d'index", written, signal);
@@ -129,15 +129,15 @@ async function writeIndex(page: string, pageUuid: string | undefined, index: ind
 				children:	[{ content: link }],
 			},
 		];
-		await insert(index.page, tree, batch, [],`index « ${index.page} > ${index.heading} » avec ${link}`, written, signal);
+		await insert(index.page, tree, batch, [], `index « ${index.page} > ${index.heading} » avec ${link}`, written, signal);
 		return;
 	}
 	for (const item of heading.children)
 	{
-		if (item.title === link || (pageUuid !== undefined && item.title === `[[${pageUuid}]]`))
+		if (item.title.toLowerCase() === link.toLowerCase())
 			return;
 	}
-	await insert(heading.uuid, heading.children, [{ content: link }], [],`${link} sous « ${index.page} > ${index.heading} »`, written, signal);
+	await insert(heading.uuid, heading.children, [{ content: link }], [], `${link} sous « ${index.page} > ${index.heading} »`, written, signal);
 }
 
 export async function write(page: string, notions: node[], index: indexTarget | undefined, signal?: AbortSignal): Promise<string>
@@ -159,11 +159,11 @@ export async function write(page: string, notions: node[], index: indexTarget | 
 	const written: string[] = [];
 	try
 	{
-		const pageEntity = await ensurePage(page, "page", written, signal);
+		await ensurePage(page, "page", written, signal);
 		const tree = await getTree(page, signal);
 		await merge(page, tree, notions, page, written, signal);
 		if (index !== undefined)
-			await writeIndex(page, pageEntity?.uuid, index, written, signal);
+			await writeIndex(page, index, written, signal);
 	}
 	catch (err)
 	{

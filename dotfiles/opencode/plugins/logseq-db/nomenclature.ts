@@ -1,4 +1,4 @@
-import { HEADING_PROPERTY } from "./logseq";
+import { HEADING_PROPERTY, UUID_LINK } from "./logseq";
 
 const MAX_HEADING =	4;
 const NODE_REF =	{ $ref: "#/$defs/node" };
@@ -69,6 +69,8 @@ export function validateLine(text: string): string | null
 		return "vide";
 	if (text.includes("\n") || text.includes("\r"))
 		return "multi-ligne";
+	if (UUID_LINK.test(text))
+		return "contenant un lien [[identifiant]] : écrire [[Nom de la page]]";
 	return null;
 }
 
