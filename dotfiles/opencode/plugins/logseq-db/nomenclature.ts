@@ -10,9 +10,12 @@ export interface code
 	content:	string;
 }
 
-export interface pendingCode extends code
+export interface pendingBlock
 {
 	marker:		string;
+	content:	string;
+	lang?:		string;
+	numbered?:	boolean;
 }
 
 export interface node
@@ -20,6 +23,7 @@ export interface node
 	title:		string;
 	heading?:	2 | 3 | 4;
 	code?:		code;
+	numbered?:	boolean;
 	children?:	node[];
 }
 
@@ -35,7 +39,7 @@ export const NODE_DEFS =
 	node:
 	{
 		type:					"object",
-		description:			"Trois formes : titre { title, heading: 2|3|4, children? } ; puce { title } seul (pas de champ text, pas de heading, pas d'enfant) ; code { code: { lang, content } } seul",
+		description:			"Trois formes : titre { title, heading: 2|3|4, children? } ; puce { title, numbered? } (numbered: élément de liste numérotée ; pas de champ text, pas de heading, pas d'enfant) ; code { code: { lang, content } } seul",
 		properties:
 		{
 			title:		{ type: "string", description: "Texte d'un titre ou d'une puce, sur une ligne" },
@@ -52,6 +56,7 @@ export const NODE_DEFS =
 				required:				["lang", "content"],
 				additionalProperties:	false,
 			},
+			numbered:	{ type: "boolean", description: "Puce d'une liste numérotée" },
 			children:
 			{
 				type:			"array",
@@ -96,7 +101,7 @@ function validateNode(item: node, parentHeading: number, label: string, errors: 
 {
 	if (item.code !== undefined)
 	{
-		if (item.title !== undefined || item.heading !== undefined || item.children !== undefined)
+		if (item.title !== undefined || item.heading !== undefined || item.numbered !== undefined || item.children !== undefined)
 			errors.push(`${label} : un bloc code ne porte que le champ code ; l'écrire comme enfant du titre : { title, heading, children: [{ code: { lang, content } }] }`);
 		if (item.code.lang.trim() === "")
 			errors.push(`${label} : code sans langage`);
@@ -112,6 +117,8 @@ function validateNode(item: node, parentHeading: number, label: string, errors: 
 	const titleError = validateLine(item.title);
 	if (titleError !== null)
 		errors.push(`${label} : texte ${titleError}`);
+	if (item.numbered === true && item.heading !== undefined)
+		errors.push(`${label} : un titre ne peut pas être numéroté`);
 	if (item.heading === undefined)
 	{
 		if (item.children !== undefined && item.children.length > 0)
@@ -155,19 +162,25 @@ export function validateNotions(notions: node[]): string[]
 	return errors;
 }
 
-export function toBatch(item: node, codes: pendingCode[]): batchBlock
+export function toBatch(item: node, pending: pendingBlock[]): batchBlock
 {
 	if (item.code !== undefined)
 	{
 		const marker = `CODE-${randomUUID()}`;
-		codes.push({ ...item.code, marker });
+		pending.push({ ...item.code, marker });
+		return { content: marker };
+	}
+	if (item.numbered === true)
+	{
+		const marker = `ITEM-${randomUUID()}`;
+		pending.push({ marker, content: item.title, numbered: true });
 		return { content: marker };
 	}
 	if (item.heading === undefined)
 		return { content: item.title };
 	const children: batchBlock[] = [];
 	for (const child of item.children ?? [])
-		children.push(toBatch(child, codes));
+		children.push(toBatch(child, pending));
 	return (
 	{
 		content:	item.title,

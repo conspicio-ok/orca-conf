@@ -7,6 +7,7 @@ const TOKEN_PATH =	join(homedir(), ".config/agents/LOGSEQ_API_KEY");
 
 export const HEADING_PROPERTY =	"logseq.property/heading";
 export const LANG_PROPERTY =	"logseq.property.code/lang";
+export const ORDER_PROPERTY =	"logseq.property/order-list-type";
 export const DELETED_PROPERTY =	"logseq.property/deleted-at";
 const DISPLAY_TYPE_PROPERTY =	"logseq.property.node/display-type";
 export const UUID_LINK =		/\[\[([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]/i;

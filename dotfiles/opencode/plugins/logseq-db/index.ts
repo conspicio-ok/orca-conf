@@ -1,5 +1,6 @@
 import { NODE_DEFS, NOTIONS_SCHEMA } from "./nomenclature";
 import { outline, read, search } from "./read";
+import { createTable, deleteTable, editTable, readTable } from "./table";
 import { edit, remove, restore, write } from "./write";
 
 const NAMESPACE =	"logseq";
@@ -14,6 +15,15 @@ const PATH_INPUT =
 	},
 	required:				["path"],
 	additionalProperties:	false,
+};
+
+const PATH_PROPERTY =	{ type: "string", description: "Page > Titre > ... > titre qui porte le tableau" };
+const INDEX_PROPERTY =	{ type: "integer", minimum: 1, description: "Rang du tableau sous ce titre, à partir de 1" };
+const ROWS_PROPERTY =
+{
+	type:			"array",
+	description:	"Lignes du tableau, avec la ligne d'en-tête en premier s'il y en a une ; même nombre de cellules partout",
+	items:			{ type: "array", items: { type: "string" } },
 };
 
 export default
@@ -94,7 +104,7 @@ export default
 			editor.add(
 			{
 				name:			"write",
-				description:	"Ajoute à une page, sans doublon, un arbre de titres de niveau 2 à 4, puces et blocs code (crée la page si absente) et, si index est donné, ajoute [[page]] sous le titre de la page d'index ; nœud : titre { title, heading: 2|3|4, children? }, puce { title } seul, code { code: { lang, content } } seul",
+				description:	"Ajoute à une page, sans doublon, un arbre de titres de niveau 2 à 4, puces et blocs code (crée la page si absente) et, si index est donné, ajoute [[page]] sous le titre de la page d'index ; nœud : titre { title, heading: 2|3|4, children? }, puce { title, numbered? }, code { code: { lang, content } } seul",
 				input:
 				{
 					type:					"object",
@@ -182,6 +192,94 @@ export default
 				{
 					await allow(context, "restore", [input.page]);
 					return { content: await restore(input.page, input.content, context.signal) };
+				},
+			});
+			editor.add(
+			{
+				name:			"create_table",
+				description:	"Ajoute un tableau à la fin des enfants d'un titre",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+							path:	PATH_PROPERTY,
+							rows:	ROWS_PROPERTY,
+					},
+					required:				["path", "rows"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					await allow(context, "create_table", [input.path]);
+					return { content: await createTable(input.path, input.rows, context.signal) };
+				},
+			});
+			editor.add(
+			{
+				name:			"read_table",
+				description:	"Renvoie en JSON les tableaux placés sous un titre",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+							path:	PATH_PROPERTY,
+					},
+					required:				["path"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					await allow(context, "read_table", [input.path]);
+					return { content: await readTable(input.path, context.signal) };
+				},
+			});
+			editor.add(
+			{
+				name:			"edit_table",
+				description:	"Remplace toutes les lignes d'un tableau",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+							path:	PATH_PROPERTY,
+							index:	INDEX_PROPERTY,
+							rows:	ROWS_PROPERTY,
+					},
+					required:				["path", "index", "rows"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					await allow(context, "edit_table", [input.path]);
+					return { content: await editTable(input.path, input.index, input.rows, context.signal) };
+				},
+			});
+			editor.add(
+			{
+				name:			"delete_table",
+				description:	"Supprime un tableau",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+							path:	PATH_PROPERTY,
+							index:	INDEX_PROPERTY,
+					},
+					required:				["path", "index"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					await allow(context, "delete_table", [input.path]);
+					return { content: await deleteTable(input.path, input.index, context.signal) };
 				},
 			});
 		});

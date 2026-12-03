@@ -1,7 +1,7 @@
-import { DELETED_PROPERTY, HEADING_PROPERTY, LANG_PROPERTY, callLogseq, getTree } from "./logseq";
+import { DELETED_PROPERTY, HEADING_PROPERTY, LANG_PROPERTY, ORDER_PROPERTY, callLogseq, getTree } from "./logseq";
 import type { block } from "./logseq";
 import { sameCode, toBatch, validateLine, validateNotions } from "./nomenclature";
-import type { batchBlock, node, pendingCode } from "./nomenclature";
+import type { batchBlock, node, pendingBlock } from "./nomenclature";
 import { findBlock, parsePath, requirePage, titled } from "./read";
 
 const CODE_TAG =		"00000002-1454-9866-4100-000000000000";
@@ -63,17 +63,20 @@ async function ensurePage(page: string, label: string, written: string[], signal
 	return created;
 }
 
-async function insert(target: string, existing: block[], batch: batchBlock[], codes: pendingCode[], label: string, written: string[], signal?: AbortSignal): Promise<void>
+async function insert(target: string, existing: block[], batch: batchBlock[], pending: pendingBlock[], label: string, written: string[], signal?: AbortSignal): Promise<void>
 {
 	const last = existing[existing.length - 1];
 	const args = (last === undefined) ? [target, batch, INSERT_OPTIONS] : [last.uuid, batch, AFTER_OPTIONS];
 	const created = await callLogseq("logseq.Editor.insertBatchBlock", args, signal);
 	written.push(label);
-	if (codes.length === 0)
-		return;
 	const flat: any[] = [];
 	collect(created, flat);
-	for (const current of codes)
+	if (last !== undefined)
+	{
+		for (const item of flat)
+			await callLogseq("logseq.Editor.removeBlockProperty", [item.uuid, ORDER_PROPERTY], signal);
+	}
+	for (const current of pending)
 	{
 		let uuid: string | null = null;
 		for (let i = 0; i < flat.length; i++)
@@ -86,33 +89,41 @@ async function insert(target: string, existing: block[], batch: batchBlock[], co
 				break;
 			}
 		}
-		if (uuid === null) throw new Error(`bloc code ${current.lang} introuvable après insertion (${label})`);
-		await callLogseq("logseq.Editor.addBlockTag", [uuid, CODE_TAG], signal);
-		written.push(`tag Code posé sur le bloc code ${current.lang} (${label})`);
-		await callLogseq("logseq.Editor.upsertBlockProperty", [uuid, LANG_PROPERTY, current.lang], signal);
-		written.push(`langage ${current.lang} posé (${label})`);
+		if (uuid === null) throw new Error(`bloc introuvable après insertion : ${current.marker} (${label})`);
+		if (current.lang !== undefined)
+		{
+			await callLogseq("logseq.Editor.addBlockTag", [uuid, CODE_TAG], signal);
+			written.push(`tag Code posé sur le bloc code ${current.lang} (${label})`);
+			await callLogseq("logseq.Editor.upsertBlockProperty", [uuid, LANG_PROPERTY, current.lang], signal);
+			written.push(`langage ${current.lang} posé (${label})`);
+		}
+		if (current.numbered === true)
+		{
+			await callLogseq("logseq.Editor.upsertBlockProperty", [uuid, ORDER_PROPERTY, "number"], signal);
+			written.push(`numérotation posée (${label})`);
+		}
 		await callLogseq("logseq.Editor.updateBlock", [uuid, current.content], signal);
-		written.push(`contenu du bloc code ${current.lang} écrit (${label})`);
+		written.push(`contenu écrit (${label})`);
 	}
 }
 
 async function merge(target: string, existing: block[], nodes: node[], path: string, written: string[], signal?: AbortSignal): Promise<void>
 {
 	const batch: batchBlock[] = [];
-	const codes: pendingCode[] = [];
+	const pending: pendingBlock[] = [];
 	for (const item of nodes)
 	{
 		const found = findExisting(existing, item);
 		if (found === null)
 		{
-			batch.push(toBatch(item, codes));
+			batch.push(toBatch(item, pending));
 			continue;
 		}
 		if (item.heading !== undefined)
 			await merge(found.uuid, found.children, item.children ?? [], `${path} > ${item.title}`, written, signal);
 	}
 	if (batch.length > 0)
-		await insert(target, existing, batch, codes, `ajouts sous « ${path} »`, written, signal);
+		await insert(target, existing, batch, pending, `ajouts sous « ${path} »`, written, signal);
 }
 
 async function writeIndex(page: string, index: indexTarget, written: string[], signal?: AbortSignal): Promise<void>
