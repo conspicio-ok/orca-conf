@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { HEADING_PROPERTY, UUID_LINK } from "./logseq";
 
 const MAX_HEADING =	4;
@@ -7,6 +8,11 @@ export interface code
 {
 	lang:		string;
 	content:	string;
+}
+
+export interface pendingCode extends code
+{
+	marker:		string;
 }
 
 export interface node
@@ -91,7 +97,7 @@ function validateNode(item: node, parentHeading: number, label: string, errors: 
 	if (item.code !== undefined)
 	{
 		if (item.title !== undefined || item.heading !== undefined || item.children !== undefined)
-			errors.push(`${label} : un bloc code ne porte que le champ code`);
+			errors.push(`${label} : un bloc code ne porte que le champ code ; l'écrire comme enfant du titre : { title, heading, children: [{ code: { lang, content } }] }`);
 		if (item.code.lang.trim() === "")
 			errors.push(`${label} : code sans langage`);
 		if (item.code.content.trim() === "")
@@ -138,21 +144,24 @@ function validateChildren(children: node[], parentHeading: number, label: string
 export function validateNotions(notions: node[]): string[]
 {
 	const errors: string[] = [];
+	if (notions.length > 1)
+		errors.push("racine : une seule notion de niveau 2 par appel");
 	for (let i = 0; i < notions.length; i++)
 	{
 		if (notions[i].heading !== 2)
-			errors.push(`racine, enfant ${i + 1} : seuls les titres de niveau 2 sont acceptés à la racine`);
+			errors.push(`racine, enfant ${i + 1} : seuls les titres de niveau 2 sont acceptés à la racine ; pour compléter un titre existant, renvoyer la notion de niveau 2 entière avec ses titres à l'identique`);
 	}
 	validateChildren(notions, 2, "racine", errors);
 	return errors;
 }
 
-export function toBatch(item: node, codes: code[]): batchBlock
+export function toBatch(item: node, codes: pendingCode[]): batchBlock
 {
 	if (item.code !== undefined)
 	{
-		codes.push(item.code);
-		return { content: item.code.content };
+		const marker = `CODE-${randomUUID()}`;
+		codes.push({ ...item.code, marker });
+		return { content: marker };
 	}
 	if (item.heading === undefined)
 		return { content: item.title };

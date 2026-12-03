@@ -8,19 +8,6 @@
       }
     }
   },
-  "mcp": {
-    "servers": {
-      "logseq": {
-        "type": "remote",
-        "url": "http://127.0.0.1:12315/mcp",
-        "oauth": false,
-        "disabled": true,
-        "headers": {
-          "Authorization": "Bearer {file:~/.config/agents/LOGSEQ_API_KEY}"
-        }
-      }
-    }
-  },
   "agents": {
     "orca": {
       "mode": "primary",
@@ -43,6 +30,36 @@
       "action": "subagent",
       "resource": "search",
       "effect": "deny"
+    },
+    {
+      "action": "webfetch",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "websearch",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "subagent",
+      "resource": "peter",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "*peter/*",
+      "effect": "ask"
+    },
+    {
+      "action": "edit",
+      "resource": "*agents/*.md",
+      "effect": "ask"
+    },
+    {
+      "action": "edit",
+      "resource": "*opencode.jsonc",
+      "effect": "ask"
     }
   ],
   "experimental": {

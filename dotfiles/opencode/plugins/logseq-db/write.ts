@@ -1,7 +1,7 @@
 import { DELETED_PROPERTY, HEADING_PROPERTY, LANG_PROPERTY, callLogseq, getTree } from "./logseq";
 import type { block } from "./logseq";
 import { sameCode, toBatch, validateLine, validateNotions } from "./nomenclature";
-import type { batchBlock, code, node } from "./nomenclature";
+import type { batchBlock, node, pendingCode } from "./nomenclature";
 import { findBlock, parsePath, requirePage, titled } from "./read";
 
 const CODE_TAG =		"00000002-1454-9866-4100-000000000000";
@@ -63,7 +63,7 @@ async function ensurePage(page: string, label: string, written: string[], signal
 	return created;
 }
 
-async function insert(target: string, existing: block[], batch: batchBlock[], codes: code[], label: string, written: string[], signal?: AbortSignal): Promise<void>
+async function insert(target: string, existing: block[], batch: batchBlock[], codes: pendingCode[], label: string, written: string[], signal?: AbortSignal): Promise<void>
 {
 	const last = existing[existing.length - 1];
 	const args = (last === undefined) ? [target, batch, INSERT_OPTIONS] : [last.uuid, batch, AFTER_OPTIONS];
@@ -79,7 +79,7 @@ async function insert(target: string, existing: block[], batch: batchBlock[], co
 		for (let i = 0; i < flat.length; i++)
 		{
 			const item = flat[i];
-			if (typeof item?.title === "string" && sameCode(item.title, current.content))
+			if (typeof item?.title === "string" && item.title === current.marker)
 			{
 				uuid = item.uuid;
 				flat.splice(i, 1);
@@ -91,13 +91,15 @@ async function insert(target: string, existing: block[], batch: batchBlock[], co
 		written.push(`tag Code posé sur le bloc code ${current.lang} (${label})`);
 		await callLogseq("logseq.Editor.upsertBlockProperty", [uuid, LANG_PROPERTY, current.lang], signal);
 		written.push(`langage ${current.lang} posé (${label})`);
+		await callLogseq("logseq.Editor.updateBlock", [uuid, current.content], signal);
+		written.push(`contenu du bloc code ${current.lang} écrit (${label})`);
 	}
 }
 
 async function merge(target: string, existing: block[], nodes: node[], path: string, written: string[], signal?: AbortSignal): Promise<void>
 {
 	const batch: batchBlock[] = [];
-	const codes: code[] = [];
+	const codes: pendingCode[] = [];
 	for (const item of nodes)
 	{
 		const found = findExisting(existing, item);
