@@ -6,6 +6,28 @@
       "settings": {
         "apiKey": "{file:~/.config/agents/MISTRAL_API_KEY}"
       }
+    },
+    "ulyss": {
+      "name": "Ulyss",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8088/v1",
+        "apiKey": "unused"
+      },
+      "models": {
+        "opus": {
+          "name": "Claude Opus (Ulyss)",
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] }
+        },
+        "sonnet": {
+          "name": "Claude Sonnet (Ulyss)",
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] }
+        },
+        "haiku": {
+          "name": "Claude Haiku (Ulyss)",
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] }
+        }
+      }
     }
   },
   "agents": {
