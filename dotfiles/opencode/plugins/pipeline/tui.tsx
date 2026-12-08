@@ -2,27 +2,140 @@ import { Plugin } from "@opencode/plugin/tui";
 import { createSignal, For, Show } from "solid-js";
 
 import { PipelineRpc } from "./rpc";
+import type { pendingPermission } from "./rpc";
+import { createDialogs } from "./dialogs";
 import { rowsOf } from "./graph-rows";
 import type { pipeline } from "./store";
 
-const MIN_HEIGHT		= 3;
 const MAX_HEIGHT		= 15;
 const TEXT_DIM			= 2;
 const UPDATED_EVENT	= "rpc.pipeline.updated";
+const ALERT_EVENT		= "rpc.pipeline.alert";
 const CHIP_FG			= "#e6e6e6";
+const RETRY_DELAY		= 150;
 
 export default Plugin.define(
 {
 	id: "pipeline.tui",
 	setup(context)
 	{
+		const dialogs = createDialogs(context);
 		const [pipelines, setPipelines] = createSignal<pipeline[]>([]);
+		const [permissions, setPermissions] = createSignal<pendingPermission[]>([]);
+		const asked = new Set<string>();
+		const queue: pendingPermission[] = [];
+		const alerts: { pipeline: string; node: string; error: string; }[] = [];
+		let asking = false;
 		let version = 0;
+
+		function isPending(id: string): boolean
+		{
+			for (const request of permissions())
+			{
+				if (request.id === id)
+					return true;
+			}
+			return false;
+		}
+
+		function enqueue(list: pendingPermission[])
+		{
+			for (const request of list)
+			{
+				if (asked.has(request.id))
+					continue;
+				asked.add(request.id);
+				queue.push(request);
+			}
+			void pump();
+		}
+
+		async function askPermission(request: pendingPermission)
+		{
+			const resources: string[] = Array.isArray(request.resources) ? request.resources : [];
+			const decision = await dialogs.choice(
+			{
+				required:	true,
+				title:		`Permission : ${request.pipelineName} / ${request.nodeName}`,
+				message:	`${request.action} : ${resources.join(", ")}`,
+				options:
+				[
+					{ title: "Autoriser une fois", value: "once" },
+					{ title: "Toujours autoriser", value: "always" },
+					{ title: "Refuser", value: "reject" },
+				],
+			});
+			if (decision === undefined)
+			{
+				asked.delete(request.id);
+				setTimeout(() => enqueue([request]), RETRY_DELAY);
+				return;
+			}
+			try
+			{
+				await context.client.rpc(PipelineRpc).permissionReply({ requestID: request.id, decision });
+			}
+			catch (err)
+			{
+				context.ui.toast.show({ message: (err instanceof Error) ? err.message : "Erreur Inconnue", variant: "error" });
+				asked.delete(request.id);
+			}
+		}
+
+		async function pump()
+		{
+			for (const id of asked)
+			{
+				if (!isPending(id))
+					asked.delete(id);
+			}
+			if (asking)
+				return;
+			asking = true;
+			try
+			{
+				for (;;)
+				{
+					const request = queue.shift();
+					if (request !== undefined)
+					{
+						if (isPending(request.id))
+							await askPermission(request);
+						continue;
+					}
+					const alert = alerts.shift();
+					if (alert === undefined)
+						return;
+					await dialogs.choice(
+					{
+						title:		`Nœud en alerte : ${alert.pipeline} / ${alert.node}`,
+						message:	alert.error,
+						options:	[{ title: "Fermer", value: "close" }],
+					});
+				}
+			}
+			catch (err)
+			{
+				context.ui.toast.show({ message: (err instanceof Error) ? err.message : "Erreur Inconnue", variant: "error" });
+			}
+			finally
+			{
+				asking = false;
+			}
+		}
 
 		const offUpdated = context.data.on(UPDATED_EVENT, (event: any) =>
 		{
 			version += 1;
 			setPipelines(event.data.pipelines);
+			setPermissions(event.data.permissions);
+			enqueue(event.data.permissions);
+		});
+
+		const offAlert = context.data.on(ALERT_EVENT, (event: any) =>
+		{
+			alerts.push(event.data);
+			void pump();
 		});
 
 		async function load()
@@ -32,7 +145,11 @@ export default Plugin.define(
 			{
 				const result = await context.client.rpc(PipelineRpc).snapshot({});
 				if (requested === version)
+				{
 					setPipelines(result.pipelines);
+					setPermissions(result.permissions);
+					enqueue(result.permissions);
+				}
 			}
 			catch
 			{
@@ -92,6 +209,44 @@ export default Plugin.define(
 								}
 							},
 						},
+						{
+							id:			"flow.stop",
+							title:		"Arrêter les pipelines",
+							group:		"Session",
+							palette:	true,
+							slash:		{ name: "flow-stop" },
+							async run()
+							{
+								const route = context.ui.router.current();
+								if (route.type !== "session")
+								{
+									context.ui.toast.show({ message: "Aucune session affichée", variant: "warning" });
+									return;
+								}
+								const sessionID = route.sessionID;
+								const confirmed = await dialogs.confirm(
+								{
+									title:		"Arrêter les pipelines",
+									message:	"Les nœuds en cours de ce chat seront interrompus et passeront en alerte (motif : arrêté). Les nœuds à faire restent à faire et aucun nouveau nœud ne sera lancé. Confirmer ?",
+								});
+								if (confirmed !== true)
+									return;
+								try
+								{
+									const result = await context.client.rpc(PipelineRpc).stop({ sessionID });
+									if (result.stopped === 0)
+									{
+										context.ui.toast.show({ message: "Aucun nœud arrêté", variant: "warning" });
+										return;
+									}
+									context.ui.toast.show({ message: `${result.stopped} nœud(s) arrêté(s)`, variant: "success" });
+								}
+								catch (err)
+								{
+									context.ui.toast.show({ message: (err instanceof Error) ? err.message : "Erreur Inconnue", variant: "error" });
+								}
+							},
+						},
 					],
 				}));
 				return null;
@@ -130,11 +285,11 @@ export default Plugin.define(
 									<>
 										<text fg={context.theme.text.muted} attributes={TEXT_DIM}>{item.name}</text>
 										<box
-											minHeight={MIN_HEIGHT}
 											flexShrink={0}
 											flexDirection="column"
-											justifyContent="center"
 											paddingLeft={2}
+											paddingTop={rowsOf(item.nodes).length === 1 ? 1 : 0}
+											paddingBottom={1}
 										>
 											<box flexDirection="column">
 												<For each={rowsOf(item.nodes)}>
@@ -160,6 +315,7 @@ export default Plugin.define(
 		return () =>
 		{
 			offUpdated();
+			offAlert();
 			offConnected();
 		};
 	},

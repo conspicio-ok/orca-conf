@@ -1,5 +1,18 @@
 import { Rpc } from "@opencode/plugin/rpc";
 
+export const DECISIONS = ["once", "always", "reject"] as const;
+
+export type pendingPermission =
+{
+	id:				string;
+	sessionID:		string;
+	ownerSessionID:	string;
+	pipelineName:	string;
+	nodeName:		string;
+	action:			string;
+	resources:		string[];
+};
+
 export const PipelineRpc = Rpc.define(
 {
 	id: "pipeline",
@@ -11,8 +24,8 @@ export const PipelineRpc = Rpc.define(
 			output:
 			{
 				type:		"object",
-				properties:	{ pipelines: { type: "array" } },
-				required:	["pipelines"],
+				properties:	{ pipelines: { type: "array" }, permissions: { type: "array" } },
+				required:	["pipelines", "permissions"],
 			},
 		},
 		clear:
@@ -31,6 +44,33 @@ export const PipelineRpc = Rpc.define(
 				required:	["removed"],
 			},
 		},
+		stop:
+		{
+			input:
+			{
+				type:					"object",
+				properties:				{ sessionID: { type: "string" } },
+				required:				["sessionID"],
+				additionalProperties:	false,
+			},
+			output:
+			{
+				type:		"object",
+				properties:	{ stopped: { type: "number" } },
+				required:	["stopped"],
+			},
+		},
+		permissionReply:
+		{
+			input:
+			{
+				type:					"object",
+				properties:				{ requestID: { type: "string" }, decision: { type: "string", enum: DECISIONS } },
+				required:				["requestID", "decision"],
+				additionalProperties:	false,
+			},
+			output:	{ type: "object" },
+		},
 	},
 	events:
 	{
@@ -39,8 +79,17 @@ export const PipelineRpc = Rpc.define(
 			schema:
 			{
 				type:		"object",
-				properties:	{ pipelines: { type: "array" } },
-				required:	["pipelines"],
+				properties:	{ pipelines: { type: "array" }, permissions: { type: "array" } },
+				required:	["pipelines", "permissions"],
+			},
+		},
+		alert:
+		{
+			schema:
+			{
+				type:		"object",
+				properties:	{ pipeline: { type: "string" }, node: { type: "string" }, error: { type: "string" } },
+				required:	["pipeline", "node", "error"],
 			},
 		},
 	},

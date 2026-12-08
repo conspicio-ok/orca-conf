@@ -4,15 +4,21 @@ export const NODE_STATUSES = ["todo", "running", "waiting", "alert", "done"] as 
 
 export type nodeStatus = typeof NODE_STATUSES[number];
 
+export const PIPELINE_STATES = ["draft", "running", "stopped"] as const;
+
+export type pipelineState = typeof PIPELINE_STATES[number];
+
 export type node =
 {
 	id:			string;
 	name:		string;
 	agentType:	string;
+	prompt:		string;
 	files:		string[];
 	deps:		string[];
 	status:		nodeStatus;
 	agentId:	string | null;
+	error:		string | null;
 	gate:		boolean;
 };
 
@@ -21,10 +27,13 @@ export type pipeline =
 	id:			string;
 	sessionID:	string;
 	name:		string;
+	state:		pipelineState;
 	isDone:		boolean;
 	ttl:		number | null;
 	nodes:		node[];
 };
+
+export type nodeRef = { owner: pipeline; found: node };
 
 type gateLink =
 {
@@ -36,6 +45,8 @@ const DONE_TTL = 3;
 
 const pipelines = new Map<string, pipeline>();
 
+const nodeSessions = new Map<string, { pipelineId: string; nodeId: string }>();
+
 export function createPipeline(sessionID: string, name: string): pipeline
 {
 	if (name === "")
@@ -45,6 +56,7 @@ export function createPipeline(sessionID: string, name: string): pipeline
 		id:		crypto.randomUUID(),
 		sessionID,
 		name,
+		state:	"draft",
 		isDone:	false,
 		ttl:	null,
 		nodes:	[],
@@ -79,7 +91,9 @@ export function updatePipeline(sessionID: string, id: string, name: string): pip
 
 export function deletePipeline(sessionID: string, id: string): void
 {
-	getPipeline(sessionID, id);
+	const found = getPipeline(sessionID, id);
+	if (hasRunningNode(found))
+		throw new Error("Pipeline en cours : utiliser /flow-stop avant suppression");
 	pipelines.delete(id);
 }
 
@@ -88,7 +102,15 @@ export function tickTurn(sessionID: string): boolean
 	let changed = false;
 	for (const found of pipelines.values())
 	{
-		if (found.sessionID !== sessionID || !found.isDone || found.ttl === null)
+		if (found.sessionID !== sessionID)
+			continue;
+		if (found.nodes.length === 0 && found.state === "draft")
+		{
+			pipelines.delete(found.id);
+			changed = true;
+			continue;
+		}
+		if (!found.isDone || found.ttl === null)
 			continue;
 		found.ttl -= 1;
 		changed = true;
@@ -128,7 +150,13 @@ function refreshDone(found: pipeline): void
 	assert(found.ttl === null || found.ttl <= DONE_TTL, "ttl supérieur à la durée prévue");
 }
 
-function findNode(sessionID: string, id: string): { owner: pipeline; found: node }
+function requireDraft(owner: pipeline): void
+{
+	if (owner.state !== "draft")
+		throw new Error("Structure figée : la pipeline n'est plus en brouillon");
+}
+
+function findNode(sessionID: string, id: string): nodeRef
 {
 	for (const owner of pipelines.values())
 	{
@@ -141,6 +169,54 @@ function findNode(sessionID: string, id: string): { owner: pipeline; found: node
 		}
 	}
 	throw new Error(`Nœud introuvable : ${id}`);
+}
+
+export function resolveNode(sessionID: string, key: string): node
+{
+	const named: node[] = [];
+	for (const owner of pipelines.values())
+	{
+		if (owner.sessionID !== sessionID)
+			continue;
+		for (const found of owner.nodes)
+		{
+			if (found.id === key)
+				return found;
+			if (found.name === key)
+				named.push(found);
+		}
+	}
+	if (named.length > 1)
+		throw new Error(`Nom de nœud ambigu : ${key}`);
+	if (named.length === 1)
+		return named[0];
+	throw new Error(`Nœud introuvable : ${key}`);
+}
+
+function resolveDeps(owner: pipeline, deps: string[]): string[]
+{
+	const resolved: string[] = [];
+	for (const dep of deps)
+	{
+		let byId = false;
+		const named: string[] = [];
+		for (const item of owner.nodes)
+		{
+			if (item.id === dep)
+				byId = true;
+			if (item.name === dep)
+				named.push(item.id);
+		}
+		if (byId)
+		{
+			resolved.push(dep);
+			continue;
+		}
+		if (named.length > 1)
+			throw new Error(`Nom de nœud ambigu : ${dep}`);
+		resolved.push((named.length === 1) ? named[0] : dep);
+	}
+	return resolved;
 }
 
 function hasAncestor(owner: pipeline, startIds: string[], targetId: string): boolean
@@ -174,6 +250,9 @@ function assertPipelineInvariants(owner: pipeline): void
 		assert(!ids.has(item.id), "Identifiant de nœud en double");
 		ids.add(item.id);
 		assert(NODE_STATUSES.includes(item.status), "État de nœud inconnu");
+		assert(item.error === null || item.status === "alert", "Erreur sur un nœud qui n'est pas en alerte");
+		assert(item.status !== "running" || owner.state !== "draft", "Nœud en cours dans une pipeline en brouillon");
+		assert(item.agentId === null || nodeSessions.get(item.agentId)?.nodeId === item.id, "Session de nœud absente du registre");
 	}
 	for (const item of owner.nodes)
 	{
@@ -238,23 +317,29 @@ function validateDeps(owner: pipeline, nodeId: string | null, deps: string[]): v
 		throw new Error("Dépendance circulaire refusée");
 }
 
-export function createNode(sessionID: string, pipelineId: string, name: string, agentType: string, files: string[], deps: string[], gate: boolean): node
+export function createNode(sessionID: string, pipelineId: string, name: string, agentType: string, prompt: string, files: string[], deps: string[], gate: boolean): node
 {
 	if (name === "")
 		throw new Error("Le nom du nœud ne peut pas être vide");
 	if (agentType === "")
 		throw new Error("Le type d'agent ne peut pas être vide");
+	if (prompt === "")
+		throw new Error("Le prompt du nœud ne peut pas être vide");
 	const owner = getPipeline(sessionID, pipelineId);
-	validateDeps(owner, null, deps);
+	requireDraft(owner);
+	const resolved = resolveDeps(owner, deps);
+	validateDeps(owner, null, resolved);
 	const created: node =
 	{
 		id:			crypto.randomUUID(),
 		name,
 		agentType,
+		prompt,
 		files:		Array.from(new Set(files)),
-		deps,
+		deps:		resolved,
 		status:		"todo",
 		agentId:	null,
+		error:		null,
 		gate,
 	};
 	owner.nodes.push(created);
@@ -273,21 +358,29 @@ export function listNodes(sessionID: string, pipelineId: string): node[]
 	return getPipeline(sessionID, pipelineId).nodes;
 }
 
-export function updateNode(sessionID: string, id: string, changes: { name?: string; agentType?: string; files?: string[]; deps?: string[]; status?: nodeStatus; gate?: boolean }): node
+export function updateNode(sessionID: string, id: string, changes: { name?: string; agentType?: string; prompt?: string; files?: string[]; deps?: string[]; status?: nodeStatus; gate?: boolean }): node
 {
 	if (changes.name !== undefined && changes.name === "")
 		throw new Error("Le nom du nœud ne peut pas être vide");
 	if (changes.agentType !== undefined && changes.agentType === "")
 		throw new Error("Le type d'agent ne peut pas être vide");
+	if (changes.prompt !== undefined && changes.prompt === "")
+		throw new Error("Le prompt du nœud ne peut pas être vide");
 	if (changes.status !== undefined && !NODE_STATUSES.includes(changes.status))
 		throw new Error(`État inconnu : ${changes.status}`);
 	const { owner, found } = findNode(sessionID, id);
-	if (changes.deps !== undefined)
+	requireDraft(owner);
+	if (found.status === "running" || found.status === "done")
+		throw new Error("Nœud en cours ou terminé : modification refusée");
+	if (changes.status !== undefined && changes.status !== "todo")
+		throw new Error("Seul l'état todo est modifiable avant le lancement");
+	const deps = (changes.deps !== undefined) ? resolveDeps(owner, changes.deps) : undefined;
+	if (deps !== undefined)
 	{
-		validateDeps(owner, id, changes.deps);
+		validateDeps(owner, id, deps);
 		for (const item of owner.nodes)
 		{
-			if (item.gate && hasAncestor(owner, found.deps, item.id) && !hasAncestor(owner, changes.deps, item.id))
+			if (item.gate && hasAncestor(owner, found.deps, item.id) && !hasAncestor(owner, deps, item.id))
 				throw new Error(`Le nœud doit rester descendant de l'arrêt de validation : ${item.id}`);
 		}
 	}
@@ -296,10 +389,12 @@ export function updateNode(sessionID: string, id: string, changes: { name?: stri
 		found.name = changes.name;
 	if (changes.agentType !== undefined)
 		found.agentType = changes.agentType;
+	if (changes.prompt !== undefined)
+		found.prompt = changes.prompt;
 	if (changes.files !== undefined)
 		found.files = Array.from(new Set(changes.files));
-	if (changes.deps !== undefined)
-		found.deps = changes.deps;
+	if (deps !== undefined)
+		found.deps = deps;
 	if (changes.status !== undefined)
 		found.status = changes.status;
 	if (changes.gate === true)
@@ -313,6 +408,9 @@ export function updateNode(sessionID: string, id: string, changes: { name?: stri
 export function deleteNode(sessionID: string, id: string): void
 {
 	const { owner, found } = findNode(sessionID, id);
+	requireDraft(owner);
+	if (found.status === "running" || found.status === "done")
+		throw new Error("Nœud en cours ou terminé : modification refusée");
 	if (found.gate)
 		throw new Error("Un arrêt de validation ne peut pas être supprimé");
 	let hasChild = false;
@@ -339,5 +437,139 @@ export function deleteNode(sessionID: string, id: string): void
 	assertGateLinksKept(owner, linksBefore);
 	refreshDone(owner);
 	assertPipelineInvariants(owner);
+}
+
+export function hasRunningNode(owner: pipeline): boolean
+{
+	for (const item of owner.nodes)
+	{
+		if (item.status === "running")
+			return true;
+	}
+	return false;
+}
+
+export function isNodeSession(sessionID: string): boolean
+{
+	return nodeSessions.has(sessionID);
+}
+
+export function nodeOfSession(sessionID: string): nodeRef | null
+{
+	const entry = nodeSessions.get(sessionID);
+	if (entry === undefined)
+		return null;
+	const owner = pipelines.get(entry.pipelineId);
+	if (owner === undefined)
+		return null;
+	for (const found of owner.nodes)
+	{
+		if (found.id === entry.nodeId)
+			return { owner, found };
+	}
+	assert.fail("Nœud de session absent de sa pipeline");
+}
+
+export function startPipeline(sessionID: string, id: string): pipeline
+{
+	const found = getPipeline(sessionID, id);
+	if (found.state !== "draft")
+		throw new Error("La pipeline a déjà été lancée");
+	if (found.nodes.length === 0)
+		throw new Error("Pipeline sans nœud : lancement impossible");
+	for (const item of found.nodes)
+	{
+		if (item.gate)
+			throw new Error("Pipeline avec arrêt de validation : lancement en étape 3");
+		if (item.status !== "todo")
+			throw new Error(`Nœud qui n'est pas à faire : ${item.name}`);
+	}
+	found.state = "running";
+	assertPipelineInvariants(found);
+	return found;
+}
+
+export function readyNodes(owner: pipeline): node[]
+{
+	const ready: node[] = [];
+	if (owner.state !== "running")
+		return ready;
+	const statuses = new Map<string, nodeStatus>();
+	for (const item of owner.nodes)
+		statuses.set(item.id, item.status);
+	for (const item of owner.nodes)
+	{
+		if (item.status !== "todo")
+			continue;
+		let parentsDone = true;
+		for (const dep of item.deps)
+		{
+			if (statuses.get(dep) !== "done")
+				parentsDone = false;
+		}
+		if (parentsDone)
+			ready.push(item);
+	}
+	return ready;
+}
+
+export function markLaunching(ref: nodeRef): void
+{
+	assert(ref.found.status === "todo", "Lancement d'un nœud qui n'est pas à faire");
+	assert(ref.owner.state === "running", "Lancement dans une pipeline qui n'est pas en cours");
+	ref.found.status = "running";
+	ref.found.agentId = null;
+	ref.found.error = null;
+	assertPipelineInvariants(ref.owner);
+}
+
+export function registerNodeSession(ref: nodeRef, sessionID: string): void
+{
+	assert(!nodeSessions.has(sessionID), "Session de nœud déjà inscrite");
+	nodeSessions.set(sessionID, { pipelineId: ref.owner.id, nodeId: ref.found.id });
+}
+
+export function attachSession(ref: nodeRef, sessionID: string): void
+{
+	assert(ref.found.status === "running" && ref.found.agentId === null, "Session rattachée à un nœud qui n'est pas en lancement");
+	ref.found.agentId = sessionID;
+	assertPipelineInvariants(ref.owner);
+}
+
+export function finishNode(ref: nodeRef, status: "done" | "alert", error: string | null): void
+{
+	assert(ref.found.status === "running", "Fin d'un nœud qui n'est pas en cours");
+	assert((status === "alert") === (error !== null), "Erreur incohérente avec l'état final");
+	ref.found.status = status;
+	ref.found.error = error;
+	refreshDone(ref.owner);
+	assertPipelineInvariants(ref.owner);
+}
+
+export function stopPipelines(sessionID: string): { agentIds: string[]; stopped: number }
+{
+	const agentIds: string[] = [];
+	let stopped = 0;
+	for (const owner of pipelines.values())
+	{
+		if (owner.sessionID !== sessionID || owner.state !== "running")
+			continue;
+		owner.state = "stopped";
+		for (const item of owner.nodes)
+		{
+			if (item.status !== "running")
+				continue;
+			item.status = "alert";
+			item.error = "arrêté";
+			stopped += 1;
+			if (item.agentId !== null)
+				agentIds.push(item.agentId);
+		}
+		for (const item of owner.nodes)
+			assert(item.status !== "running", "Nœud encore en cours après l'arrêt");
+		assertPipelineInvariants(owner);
+	}
+	assert(agentIds.length <= stopped, "Plus de sessions arrêtées que de nœuds arrêtés");
+	return { agentIds, stopped };
 }
 

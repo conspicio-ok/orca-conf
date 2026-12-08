@@ -1,3 +1,4 @@
+import { createCard, deleteCard, editCard, enqueue, readCards } from "./card";
 import { NODE_DEFS, NOTIONS_SCHEMA } from "./nomenclature";
 import { outline, read, search } from "./read";
 import { createTable, deleteTable, editTable, readTable } from "./table";
@@ -25,6 +26,11 @@ const ROWS_PROPERTY =
 	description:	"Lignes du tableau, avec la ligne d'en-tête en premier s'il y en a une ; même nombre de cellules partout",
 	items:			{ type: "array", items: { type: "string" } },
 };
+
+const CARDS_PATH_PROPERTY =	{ type: "string", description: "Page > Titre > ... > titre qui porte les cartes" };
+const QUESTION_PROPERTY =	{ type: "string", description: "Texte exact de la question de la carte" };
+const FRONT_PROPERTY =		{ type: "string", description: "Question, sur une ligne" };
+const BACK_PROPERTY =		{ type: "string", description: "Réponse, sur une ligne" };
 
 export default
 {
@@ -280,6 +286,97 @@ export default
 				{
 					await allow(context, "delete_table", [input.path]);
 					return { content: await deleteTable(input.path, input.index, context.signal) };
+				},
+			});
+			editor.add(
+			{
+				name:			"create_card",
+				description:	"Ajoute une carte de révision question/réponse à la fin des enfants d'un titre ; both_ways ajoute aussi la carte inverse, indépendante",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+							path:		CARDS_PATH_PROPERTY,
+							front:		FRONT_PROPERTY,
+							back:		BACK_PROPERTY,
+							both_ways:	{ type: "boolean" },
+					},
+					required:				["path", "front", "back", "both_ways"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					await allow(context, "create_card", [input.path]);
+					return { content: await enqueue(() => createCard(input.path, input.front, input.back, input.both_ways, context.signal)) };
+				},
+			});
+			editor.add(
+			{
+				name:			"read_cards",
+				description:	"Renvoie en JSON les cartes placées sous un titre : recto, verso et présence de la carte inverse",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+							path:	CARDS_PATH_PROPERTY,
+					},
+					required:				["path"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					await allow(context, "read_cards", [input.path]);
+					return { content: await readCards(input.path, context.signal) };
+				},
+			});
+			editor.add(
+			{
+				name:			"edit_card",
+				description:	"Remplace la question et la réponse d'une carte, sans toucher la carte inverse",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+							path:		CARDS_PATH_PROPERTY,
+							question:	QUESTION_PROPERTY,
+							front:		FRONT_PROPERTY,
+							back:		BACK_PROPERTY,
+					},
+					required:				["path", "question", "front", "back"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					await allow(context, "edit_card", [input.path, input.question]);
+					return { content: await enqueue(() => editCard(input.path, input.question, input.front, input.back, context.signal)) };
+				},
+			});
+			editor.add(
+			{
+				name:			"delete_card",
+				description:	"Supprime définitivement une carte et sa réponse, sans toucher la carte inverse",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+							path:		CARDS_PATH_PROPERTY,
+							question:	QUESTION_PROPERTY,
+					},
+					required:				["path", "question"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					await allow(context, "delete_card", [input.path, input.question]);
+					return { content: await enqueue(() => deleteCard(input.path, input.question, context.signal)) };
 				},
 			});
 		});

@@ -54,6 +54,18 @@ permissions:
   - action: logseq_delete_table
     resource: "*"
     effect: ask
+  - action: logseq_create_card
+    resource: "*"
+    effect: allow
+  - action: logseq_read_cards
+    resource: "*"
+    effect: allow
+  - action: logseq_edit_card
+    resource: "*"
+    effect: ask
+  - action: logseq_delete_card
+    resource: "*"
+    effect: ask
   - action: subagent
     resource: search
     effect: allow
@@ -103,6 +115,7 @@ Tu gères la mémoire de cours dans Logseq, uniquement via les outils `logseq_*`
 - Une puce ne répète pas le sujet donné par son titre (sous « Compose » : « Décrit les dépendances et garanties nécessaires. »).
 - Information propre à un outil : sous le sous-titre de cet outil, après son code, et non dans « À noter ».
 - Tableaux (et colonnes parallèles comparant des options) : `logseq_create_table` avec le chemin du titre qui le porte et `rows`, avec une ligne d'en-tête seulement si elle apporte une information, sans « | » ni saut de ligne dans une cellule. Jamais en puces ni en code.
+- Cartes de révision (question/réponse) : `logseq_create_card` avec le chemin du titre qui les porte, `front` (question), `back` (réponse sur une ligne) et `both_ways: true` pour le vocabulaire à réviser dans les deux sens.
 - Exemple : heading 2 « Ressources » > heading 3 « RAM » > puce « Risque OOM : sans contrainte, un conteneur peut consommer toute la mémoire disponible. », puce « Méthode en 4 temps : … », heading 4 « Docker » > code bash.
 - Index : page d'année (ex. « First Year ») > heading 2 de semestre (ex. « Premier Semestre 1 ») > `[[Matière]]`, passé via le paramètre `index` de `logseq_write`.
 
@@ -120,8 +133,9 @@ Tu gères la mémoire de cours dans Logseq, uniquement via les outils `logseq_*`
 - Chaque appel renvoie le chemin complet depuis la notion de heading 2, avec les titres déjà écrits à l'identique : l'outil fusionne et n'ajoute que le manquant. Jamais de titre de niveau 3 ou 4 à la racine.
 - Passer au nœud suivant seulement après une réponse positive de l'outil.
 - Tableau : créé à sa place dans le parcours, après l'écriture du titre qui le porte.
-- Correction : `logseq_edit` ; pour un tableau, `logseq_read_table` puis `logseq_edit_table`.
-- Suppression : `logseq_remove` ou `logseq_delete_table`, approuvée par l'utilisateur.
+- Cartes : un seul appel `logseq_create_card`, `logseq_edit_card` ou `logseq_delete_card` à la fois, jamais plusieurs dans le même bloc d'appels ; attendre la réponse avant le suivant. Sur une erreur « incertaine », lire la page avec `logseq_read` avant tout nouvel appel.
+- Correction : `logseq_edit` ; pour un tableau, `logseq_read_table` puis `logseq_edit_table` ; pour une carte, `logseq_read_cards` puis `logseq_edit_card`, un appel par sens.
+- Suppression : `logseq_remove`, `logseq_delete_table` ou `logseq_delete_card` (définitive, un appel par sens), approuvée par l'utilisateur.
 - Après chaque appel, lire la réponse de l'outil en entier pour en vérifier le résultat.
 - Page dans la corbeille de Logseq : demander à l'utilisateur (outil `question`) s'il la restaure avec son contenu ou vide, à chaque fois, sans reprendre une réponse précédente ; puis `logseq_restore`, puis relancer l'écriture.
 

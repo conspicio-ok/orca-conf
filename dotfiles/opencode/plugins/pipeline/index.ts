@@ -1,11 +1,27 @@
 import { strict as assert } from "node:assert";
+import { createEngine, errorMessage, validateAgent } from "./engine";
 import { PipelineRpc } from "./rpc";
-import { createNode, createPipeline, deleteNode, deletePipeline, getNode, getPipeline, listNodes, listPipelines, NODE_STATUSES, tickTurn, updateNode, updatePipeline } from "./store";
+import { createNode, createPipeline, deleteNode, deletePipeline, getNode, getPipeline, hasRunningNode, isNodeSession, listNodes, listPipelines, NODE_STATUSES, resolveNode, tickTurn, updateNode, updatePipeline } from "./store";
 
 const NAMESPACE =	"flow";
 const OPTIONS =		{ namespace: NAMESPACE, codemode: false };
 
 const RESUBSCRIBE_DELAY_MS = 1000;
+const MAX_RESUBSCRIBE_DELAY_MS = 30000;
+
+const SUBSCRIBED_EVENTS =
+[
+	"session.inbox.enqueued",
+	"session.execution.started",
+	"session.execution.succeeded",
+	"session.execution.failed",
+	"session.execution.interrupted",
+	"session.tool.input.started",
+	"session.tool.success",
+	"session.tool.failed",
+	"permission.asked",
+	"permission.replied",
+];
 
 export default
 {
@@ -14,7 +30,7 @@ export default
 	{
 		const registration = await ctx.rpc.register(PipelineRpc,
 		{
-			snapshot:	async () => ({ pipelines: listPipelines() }),
+			snapshot:	async () => ({ pipelines: listPipelines(), permissions: engine.permissions() }),
 			clear:		async (input: { sessionID: string; name: string }) =>
 			{
 				let removed = 0;
@@ -24,6 +40,8 @@ export default
 				{
 					if (item.sessionID !== input.sessionID || item.name !== input.name)
 						keptIds.push(item.id);
+					else if (hasRunningNode(item))
+						throw new Error("Pipeline en cours : utiliser /flow-stop avant suppression");
 				}
 				for (const item of listPipelines())
 				{
@@ -44,18 +62,23 @@ export default
 				{
 					assert(remainingIds.has(id), "Pipeline à conserver supprimée");
 				}
-				publish();
+				engine.publish();
 				return { removed };
+			},
+			stop:				async (input: { sessionID: string }) => ({ stopped: await engine.stop(input.sessionID) }),
+			permissionReply:	async (input: { requestID: string; decision: string }) =>
+			{
+				await engine.reply(input.requestID, input.decision);
+				return {};
 			},
 		});
 
-		function publish(): void
-		{
-			registration.events.emit("updated", { pipelines: listPipelines() });
-		}
+		const engine = createEngine(ctx, (name, data) => registration.events.emit(name, data));
 
 		async function rootSession(sessionID: string): Promise<string>
 		{
+			if (isNodeSession(sessionID))
+				throw new Error("Une session de nœud ne peut pas utiliser les pipelines");
 			const result = await ctx.session.get({ sessionID });
 			const parentID = result?.parentID ?? result?.data?.parentID;
 			if (typeof parentID === "string" && parentID !== "")
@@ -84,14 +107,14 @@ export default
 				execute:		async (input: any, context: any) =>
 				{
 					const created = createPipeline(await rootSession(context.sessionID), input.name);
-					publish();
+					engine.publish();
 					return { content: JSON.stringify(created, null, "\t") };
 				},
 			});
 			editor.add(
 			{
 				name:			"pipeline_get",
-				description:	"Renvoie en JSON la pipeline désignée par son identifiant",
+				description:	"Renvoie en texte la pipeline désignée par son identifiant : état puis une ligne par nœud",
 				input:
 				{
 					type:					"object",
@@ -105,13 +128,32 @@ export default
 				options:		OPTIONS,
 				execute:		async (input: any, context: any) =>
 				{
-					return { content: JSON.stringify(getPipeline(await rootSession(context.sessionID), input.id), null, "\t") };
+					const found = getPipeline(await rootSession(context.sessionID), input.id);
+					const names = new Map<string, string>();
+					for (const item of found.nodes)
+						names.set(item.id, item.name);
+					const lines = [`${found.name}  ${found.state}`];
+					for (const item of found.nodes)
+					{
+						let line = `${item.name}  ${item.agentType}  ${item.status}`;
+						if (item.deps.length > 0)
+						{
+							const parents: string[] = [];
+							for (const dep of item.deps)
+								parents.push(names.get(dep) ?? dep);
+							line += `  deps: ${parents.join(",")}`;
+						}
+						if (item.error !== null)
+							line += `  ${item.error}`;
+						lines.push(line);
+					}
+					return { content: lines.join("\n") };
 				},
 			});
 			editor.add(
 			{
 				name:			"pipeline_list",
-				description:	"Renvoie en JSON les pipelines de la session courante",
+				description:	"Renvoie en texte les pipelines de la session courante : nom, état, nœuds terminés sur total",
 				input:
 				{
 					type:					"object",
@@ -123,13 +165,22 @@ export default
 				execute:		async (input: any, context: any) =>
 				{
 					const sessionID = await rootSession(context.sessionID);
-					const owned = [];
+					const lines: string[] = [];
 					for (const found of listPipelines())
 					{
-						if (found.sessionID === sessionID)
-							owned.push(found);
+						if (found.sessionID !== sessionID)
+							continue;
+						let done = 0;
+						for (const item of found.nodes)
+						{
+							if (item.status === "done")
+								done += 1;
+						}
+						lines.push(`${found.name}  ${found.state}  ${done}/${found.nodes.length}`);
 					}
-					return { content: JSON.stringify(owned, null, "\t") };
+					if (lines.length === 0)
+						return { content: "Aucune pipeline" };
+					return { content: lines.join("\n") };
 				},
 			});
 			editor.add(
@@ -151,7 +202,7 @@ export default
 				execute:		async (input: any, context: any) =>
 				{
 					const updated = updatePipeline(await rootSession(context.sessionID), input.id, input.name);
-					publish();
+					engine.publish();
 					return { content: JSON.stringify(updated, null, "\t") };
 				},
 			});
@@ -173,14 +224,35 @@ export default
 				execute:		async (input: any, context: any) =>
 				{
 					deletePipeline(await rootSession(context.sessionID), input.id);
-					publish();
+					engine.publish();
 					return { content: `Pipeline supprimée : ${input.id}` };
 				},
 			});
 			editor.add(
 			{
+				name:			"pipeline_run",
+				description:	"Lance l'exécution de la pipeline : chaque nœud démarre quand ses parents sont terminés ; refusé si la pipeline contient un arrêt de validation",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+						id:	{ type: "string" },
+					},
+					required:				["id"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					const started = await engine.run(await rootSession(context.sessionID), input.id);
+					return { content: JSON.stringify(started, null, "\t") };
+				},
+			});
+			editor.add(
+			{
 				name:			"node_create",
-				description:	"Crée un nœud dans une pipeline et le renvoie en JSON ; sans parent, le nœud est accroché à l'entrée de la pipeline ; parents choisis parmi les nœuds de la même pipeline",
+				description:	"Crée un nœud dans une pipeline et le renvoie en JSON ; prompt est le message envoyé à l'agent au lancement du nœud ; sans parent, le nœud est accroché à l'entrée de la pipeline ; parents choisis parmi les nœuds de la même pipeline, désignés par id ou nom",
 				input:
 				{
 					type:					"object",
@@ -189,18 +261,21 @@ export default
 						pipelineId:	{ type: "string" },
 						name:		{ type: "string" },
 						agentType:	{ type: "string" },
+						prompt:		{ type: "string" },
 						files:		{ type: "array", items: { type: "string" } },
-						deps:		{ type: "array", items: { type: "string" } },
+						deps:		{ type: "array", items: { type: "string" }, description: "Parents : id ou nom" },
 						gate:		{ type: "boolean" },
 					},
-					required:				["pipelineId", "name", "agentType"],
+					required:				["pipelineId", "name", "agentType", "prompt"],
 					additionalProperties:	false,
 				},
 				options:		OPTIONS,
 				execute:		async (input: any, context: any) =>
 				{
-					const created = createNode(await rootSession(context.sessionID), input.pipelineId, input.name, input.agentType, input.files ?? [], input.deps ?? [], input.gate ?? false);
-					publish();
+					const sessionID = await rootSession(context.sessionID);
+					await validateAgent(ctx, input.agentType);
+					const created = createNode(sessionID, input.pipelineId, input.name, input.agentType, input.prompt, input.files ?? [], input.deps ?? [], input.gate ?? false);
+					engine.publish();
 					return { content: JSON.stringify(created, null, "\t") };
 				},
 			});
@@ -226,6 +301,33 @@ export default
 			});
 			editor.add(
 			{
+				name:			"node_read",
+				description:	"Renvoie en texte le statut et la dernière réponse de l'agent du nœud désigné par id ou nom",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+						id:	{ type: "string", description: "id ou nom du nœud" },
+					},
+					required:				["id"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					const found = resolveNode(await rootSession(context.sessionID), input.id);
+					if (found.agentId === null)
+						throw new Error("Nœud non lancé");
+					const lines = [`${found.name}  ${found.status}`];
+					if (found.error !== null)
+						lines.push(found.error);
+					lines.push(await engine.read(found.agentId));
+					return { content: lines.join("\n") };
+				},
+			});
+			editor.add(
+			{
 				name:			"node_list",
 				description:	"Renvoie en JSON les nœuds de la pipeline désignée par son identifiant",
 				input:
@@ -247,7 +349,7 @@ export default
 			editor.add(
 			{
 				name:			"node_update",
-				description:	"Modifie un nœud et le renvoie en JSON ; parents choisis parmi les nœuds de la même pipeline ; gate ne peut qu'être activé",
+				description:	"Modifie un nœud et le renvoie en JSON ; parents choisis parmi les nœuds de la même pipeline, désignés par id ou nom ; gate ne peut qu'être activé",
 				input:
 				{
 					type:					"object",
@@ -256,8 +358,9 @@ export default
 						id:			{ type: "string" },
 						name:		{ type: "string" },
 						agentType:	{ type: "string" },
+						prompt:		{ type: "string" },
 						files:		{ type: "array", items: { type: "string" } },
-						deps:		{ type: "array", items: { type: "string" } },
+						deps:		{ type: "array", items: { type: "string" }, description: "Parents : id ou nom" },
 						status:		{ type: "string", enum: NODE_STATUSES },
 						gate:		{ type: "boolean" },
 					},
@@ -267,18 +370,22 @@ export default
 				options:		OPTIONS,
 				execute:		async (input: any, context: any) =>
 				{
-					if (input.name === undefined && input.agentType === undefined && input.files === undefined && input.deps === undefined && input.status === undefined && input.gate === undefined)
+					if (input.name === undefined && input.agentType === undefined && input.prompt === undefined && input.files === undefined && input.deps === undefined && input.status === undefined && input.gate === undefined)
 						throw new Error("Indiquer au moins un champ à modifier");
-					const updated = updateNode(await rootSession(context.sessionID), input.id,
+					const sessionID = await rootSession(context.sessionID);
+					if (input.agentType !== undefined)
+						await validateAgent(ctx, input.agentType);
+					const updated = updateNode(sessionID, input.id,
 					{
 						name:		input.name,
 						agentType:	input.agentType,
+						prompt:		input.prompt,
 						files:		input.files,
 						deps:		input.deps,
 						status:		input.status,
 						gate:		input.gate,
 					});
-					publish();
+					engine.publish();
 					return { content: JSON.stringify(updated, null, "\t") };
 				},
 			});
@@ -300,7 +407,7 @@ export default
 				execute:		async (input: any, context: any) =>
 				{
 					deleteNode(await rootSession(context.sessionID), input.id);
-					publish();
+					engine.publish();
 					return { content: `Nœud supprimé : ${input.id}` };
 				},
 			});
@@ -308,42 +415,76 @@ export default
 
 		async function watchTurns(signal: AbortSignal): Promise<void>
 		{
+			let delay = RESUBSCRIBE_DELAY_MS;
 			for (;;)
 			{
 				if (signal.aborted)
 					return;
+				let iterator: any = null;
 				try
 				{
-					for await (const event of ctx.event.subscribe({ types: ["session.inbox.enqueued"], signal }))
+					iterator = ctx.event.subscribe({ types: SUBSCRIBED_EVENTS, signal })[Symbol.asyncIterator]();
+					let step = iterator.next();
+					void engine.reconcile().catch((err) =>
 					{
+						console.error(`Réconciliation impossible : ${errorMessage(err)}`);
+					});
+					for (;; step = iterator.next())
+					{
+						const result = await step;
+						if (result.done)
+							break;
+						delay = RESUBSCRIBE_DELAY_MS;
+						const event = result.value;
 						try
 						{
+							if (event.type !== "session.inbox.enqueued")
+							{
+								await engine.handle(event);
+								continue;
+							}
 							const data = event.data;
 							if (data.item?.type === "user" && tickTurn(data.sessionID))
-								publish();
+								engine.publish();
 						}
 						catch (err)
 						{
-							console.error(`Traitement d'un événement de session impossible : ${(err instanceof Error) ? err.message : "Erreur Inconnue"}`);
+							console.error(`Traitement d'un événement de session impossible : ${errorMessage(err)}`);
 						}
 					}
 					if (signal.aborted)
 						return;
-					console.error(`Flux d'événements de session terminé, réabonnement dans ${RESUBSCRIBE_DELAY_MS} ms`);
+					console.error(`Flux d'événements de session terminé, réabonnement dans ${delay} ms`);
 				}
 				catch (err)
 				{
 					if (signal.aborted)
 						return;
-					console.error(`Flux d'événements de session en erreur, réabonnement dans ${RESUBSCRIBE_DELAY_MS} ms : ${(err instanceof Error) ? err.message : "Erreur Inconnue"}`);
+					console.error(`Flux d'événements de session en erreur, réabonnement dans ${delay} ms : ${errorMessage(err)}`);
 				}
-				await new Promise((resolve) => setTimeout(resolve, RESUBSCRIBE_DELAY_MS));
+				finally
+				{
+					try
+					{
+						await iterator?.return?.();
+					}
+					catch (err)
+					{
+						console.error(`Fermeture du flux d'événements de session impossible : ${errorMessage(err)}`);
+					}
+				}
+				await new Promise((resolve) => setTimeout(resolve, delay));
+				delay = Math.min(delay * 2, MAX_RESUBSCRIBE_DELAY_MS);
 			}
 		}
 
 		const controller = new AbortController();
 		void watchTurns(controller.signal);
-		return () => controller.abort();
+		return () =>
+		{
+			controller.abort();
+			engine.dispose();
+		};
 	},
 };
 
