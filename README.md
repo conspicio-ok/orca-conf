@@ -58,6 +58,7 @@ dotfiles/
   scripts/                 scripts consommés par waybar
   settings/                sources C++/meson de orca-settings (build/ ignoré)
   zsh/                     zshrc — symlinké vers ~/.zshrc
+  opencode/                config, agents, plugins et opencode.desktop — voir « opencode »
 roles/
   sudo_askpass yay packages dotfiles settings services shell neovim
 ```
@@ -96,4 +97,83 @@ sans batterie, le module se masque tout seul — aucun overlay machine-locale n'
 | `shell` | zsh en shell par défaut, configs root, `/usr/local/bin/nv` |
 | `settings` | compile `dotfiles/settings/` (meson) et installe `orca-settings` dans `~/.local/bin` — appelé par `dotfiles` |
 | `neovim` | plugins (nvim-tree, plenary, gitgraph, treesitter), parsers, timer mensuel — sous `install_dev` |
+
+## opencode
+
+Installation manuelle, hors ansible.
+
+### Prérequis
+
+| Élément | Installation |
+|---|---|
+| CLI `claude` | `curl -fsSL https://claude.ai/install.sh \| bash` — installe `~/.local/bin/claude` ([doc](https://code.claude.com/docs/en/setup)) |
+| `foot` | terminal lancé par `opencode.desktop` |
+| Logseq (graphe base de données) | utilisé par l'agent `mathilde` |
+| `~/CLAUDE.md`, `~/CLAUDE.local.md` | prompt système de l'agent `orca` |
+| `~/context/skills/` (`common.md`, `lang-*`) | conventions lues par l'agent `roger` |
+| `~/memory/` | mémoire lue par les agents |
+
+### Installation
+
+```bash
+curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.5.0 --no-modify-path
+```
+
+`--no-modify-path` empêche l'installeur d'écrire dans `~/.zshrc`, qui est un lien vers ce dépôt.
+Le binaire est `~/.opencode/bin/opencode`.
+
+Depuis `~/.orca-conf` :
+
+```bash
+mkdir -p ~/.config ~/.local/share/applications
+ln -sn ~/.orca-conf/dotfiles/opencode ~/.config/opencode
+ln -s ~/.config/opencode/opencode.desktop ~/.local/share/applications/opencode.desktop
+```
+
+Si une cible existe déjà, la déplacer avant : `ln` ne l'écrase pas, et un dossier
+`~/.config/opencode` existant recevrait le lien à l'intérieur.
+
+### Variables
+
+| Variable | Valeur | Obtention |
+|---|---|---|
+| `PATH` | ajouter `$HOME/.opencode/bin` | dossier créé par l'installeur |
+| `OPENCODE_CLAUDE_PATH` | `$HOME/.local/bin/claude` | installation de la CLI `claude` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | contenu de `~/.config/agents/CLAUDE_LONG_TOKEN` | `claude setup-token` |
+| `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT` | `1` | valeur fixe |
+
+`opencode.desktop` pose ces quatre variables, rien n'est à ajouter dans `~/.zshrc`. opencode se
+lance depuis le menu ; en terminal, utiliser le chemin complet `~/.opencode/bin/opencode`.
+
+`OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` ignore les `CLAUDE.md` chargés automatiquement ;
+`orca` reçoit le sien par `opencode.jsonc`. `OPENCODE_DISABLE_CLAUDE_CODE=1` ignore en plus les
+skills `.claude` ([doc](https://opencode.ai/docs/rules)).
+
+Le service en arrière-plan garde l'environnement du client qui l'a démarré : après un
+changement de variable ou de clé, `~/.opencode/bin/opencode service stop` puis relancer depuis
+le menu.
+
+### Clés
+
+Une clé par fichier dans `~/.config/agents/`, hors dépôt :
+
+| Fichier | Obtention |
+|---|---|
+| `MISTRAL_API_KEY` | [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys) — affichée une seule fois ([doc](https://docs.mistral.ai/getting-started/quickstarts/studio/activate-and-generate-api-key)) |
+| `CLAUDE_LONG_TOKEN` | `claude setup-token` — abonnement Claude requis, valable un an ([doc](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token)) |
+| `LOGSEQ_API_KEY` | Logseq : activer le serveur API HTTP, créer un jeton dans « Authorization tokens », démarrer le serveur sur `127.0.0.1:12315` ([doc](https://github.com/logseq/docs/blob/master/pages/Local%20Http%20server.md)) |
+
+Écriture sans affichage ni trace dans l'historique, en remplaçant `NOM` par le nom du fichier :
+
+```bash
+mkdir -p -m 700 ~/.config/agents
+(umask 077; printf 'Clé : '; read -rs key; printf '%s' "$key" > ~/.config/agents/NOM)
+```
+
+`dotfiles/opencode/service.json` est propre à la machine et ignoré par git. Ne pas y placer de
+clé avec `opencode service set env`.
+
+### Premier lancement
+
+`orca` et `roger` n'ont pas de modèle déclaré : `/connect` puis `/models` dans l'interface.
 

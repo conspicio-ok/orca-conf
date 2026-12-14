@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=opencode
+Exec=foot --app-id=opencode sh -c "PATH=\\$HOME/.opencode/bin:\\$PATH OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1 OPENCODE_CLAUDE_PATH=\\$HOME/.local/bin/claude CLAUDE_CODE_OAUTH_TOKEN=\\$(cat \\$HOME/.config/agents/CLAUDE_LONG_TOKEN) exec \\$HOME/.opencode/bin/opencode"
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;
+StartupWMClass=opencode
