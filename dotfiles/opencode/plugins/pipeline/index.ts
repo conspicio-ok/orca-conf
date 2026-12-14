@@ -71,6 +71,11 @@ export default
 				await engine.reply(input.requestID, input.decision);
 				return {};
 			},
+			gateValidate:		async (input: { agentId: string; round: number }) =>
+			{
+				engine.validate(input.agentId, input.round);
+				return {};
+			},
 		});
 
 		const engine = createEngine(ctx, (name, data) => registration.events.emit(name, data));
@@ -145,6 +150,8 @@ export default
 						}
 						if (item.error !== null)
 							line += `  ${item.error}`;
+						if (item.attempts > 1)
+							line += `  tentative ${item.attempts}`;
 						lines.push(line);
 					}
 					return { content: lines.join("\n") };
@@ -231,7 +238,7 @@ export default
 			editor.add(
 			{
 				name:			"pipeline_run",
-				description:	"Lance l'exécution de la pipeline : chaque nœud démarre quand ses parents sont terminés ; refusé si la pipeline contient un arrêt de validation",
+				description:	"Lance l'exécution de la pipeline : chaque nœud démarre quand ses parents sont terminés",
 				input:
 				{
 					type:					"object",
@@ -252,7 +259,7 @@ export default
 			editor.add(
 			{
 				name:			"node_create",
-				description:	"Crée un nœud dans une pipeline et le renvoie en JSON ; prompt est le message envoyé à l'agent au lancement du nœud ; sans parent, le nœud est accroché à l'entrée de la pipeline ; parents choisis parmi les nœuds de la même pipeline, désignés par id ou nom",
+				description:	"Crée un nœud dans une pipeline et le renvoie en JSON ; prompt est le message envoyé à l'agent au lancement du nœud ; le moteur place avant le prompt les sorties des parents, et après lui la consigne de format ; sans parent, le nœud est accroché à l'entrée de la pipeline ; parents choisis parmi les nœuds de la même pipeline, désignés par id ou nom",
 				input:
 				{
 					type:					"object",
@@ -265,6 +272,7 @@ export default
 						files:		{ type: "array", items: { type: "string" } },
 						deps:		{ type: "array", items: { type: "string" }, description: "Parents : id ou nom" },
 						gate:		{ type: "boolean" },
+						silent:		{ type: "boolean", description: "true si l'agent n'a pas à rédiger de réponse : ni blocs de sortie ni pause" },
 					},
 					required:				["pipelineId", "name", "agentType", "prompt"],
 					additionalProperties:	false,
@@ -274,7 +282,7 @@ export default
 				{
 					const sessionID = await rootSession(context.sessionID);
 					await validateAgent(ctx, input.agentType);
-					const created = createNode(sessionID, input.pipelineId, input.name, input.agentType, input.prompt, input.files ?? [], input.deps ?? [], input.gate ?? false);
+					const created = createNode(sessionID, input.pipelineId, input.name, input.agentType, input.prompt, input.files ?? [], input.deps ?? [], input.gate ?? false, input.silent ?? false);
 					engine.publish();
 					return { content: JSON.stringify(created, null, "\t") };
 				},
@@ -328,6 +336,28 @@ export default
 			});
 			editor.add(
 			{
+				name:			"node_retry",
+				description:	"Relance un nœud en échec dans une nouvelle session : prompt d'origine + suggestion + rappel de l'erreur ; l'ancienne session est interrompue et gardée ; refusé après /flow-stop, interruption par l'utilisateur ou permission refusée",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+						id:			{ type: "string" },
+						suggestion:	{ type: "string" },
+					},
+					required:				["id", "suggestion"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					const found = await engine.retry(await rootSession(context.sessionID), input.id, input.suggestion);
+					return { content: `Nœud relancé : ${found.name}  tentative ${found.attempts}` };
+				},
+			});
+			editor.add(
+			{
 				name:			"node_list",
 				description:	"Renvoie en JSON les nœuds de la pipeline désignée par son identifiant",
 				input:
@@ -363,6 +393,7 @@ export default
 						deps:		{ type: "array", items: { type: "string" }, description: "Parents : id ou nom" },
 						status:		{ type: "string", enum: NODE_STATUSES },
 						gate:		{ type: "boolean" },
+						silent:		{ type: "boolean" },
 					},
 					required:				["id"],
 					additionalProperties:	false,
@@ -370,7 +401,7 @@ export default
 				options:		OPTIONS,
 				execute:		async (input: any, context: any) =>
 				{
-					if (input.name === undefined && input.agentType === undefined && input.prompt === undefined && input.files === undefined && input.deps === undefined && input.status === undefined && input.gate === undefined)
+					if (input.name === undefined && input.agentType === undefined && input.prompt === undefined && input.files === undefined && input.deps === undefined && input.status === undefined && input.gate === undefined && input.silent === undefined)
 						throw new Error("Indiquer au moins un champ à modifier");
 					const sessionID = await rootSession(context.sessionID);
 					if (input.agentType !== undefined)
@@ -384,6 +415,7 @@ export default
 						deps:		input.deps,
 						status:		input.status,
 						gate:		input.gate,
+						silent:		input.silent,
 					});
 					engine.publish();
 					return { content: JSON.stringify(updated, null, "\t") };

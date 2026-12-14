@@ -20,6 +20,14 @@ export type node =
 	agentId:	string | null;
 	error:		string | null;
 	gate:		boolean;
+	gateText:	string | null;
+	gateRound:	number;
+	handoff:	string | null;
+	silent:		boolean;
+	attempts:	number;
+	retryable:	boolean;
+	retryNote:	string | null;
+	conclusion:	string | null;
 };
 
 export type pipeline =
@@ -171,9 +179,9 @@ function findNode(sessionID: string, id: string): nodeRef
 	throw new Error(`Nœud introuvable : ${id}`);
 }
 
-export function resolveNode(sessionID: string, key: string): node
+export function resolveNodeRef(sessionID: string, key: string): nodeRef
 {
-	const named: node[] = [];
+	const named: nodeRef[] = [];
 	for (const owner of pipelines.values())
 	{
 		if (owner.sessionID !== sessionID)
@@ -181,9 +189,9 @@ export function resolveNode(sessionID: string, key: string): node
 		for (const found of owner.nodes)
 		{
 			if (found.id === key)
-				return found;
+				return { owner, found };
 			if (found.name === key)
-				named.push(found);
+				named.push({ owner, found });
 		}
 	}
 	if (named.length > 1)
@@ -191,6 +199,11 @@ export function resolveNode(sessionID: string, key: string): node
 	if (named.length === 1)
 		return named[0];
 	throw new Error(`Nœud introuvable : ${key}`);
+}
+
+export function resolveNode(sessionID: string, key: string): node
+{
+	return resolveNodeRef(sessionID, key).found;
 }
 
 function resolveDeps(owner: pipeline, deps: string[]): string[]
@@ -250,7 +263,9 @@ function assertPipelineInvariants(owner: pipeline): void
 		assert(!ids.has(item.id), "Identifiant de nœud en double");
 		ids.add(item.id);
 		assert(NODE_STATUSES.includes(item.status), "État de nœud inconnu");
-		assert(item.error === null || item.status === "alert", "Erreur sur un nœud qui n'est pas en alerte");
+		assert(item.error === null || item.status === "alert" || item.status === "waiting", "Erreur sur un nœud qui n'est pas en alerte");
+		assert(item.gateText === null || (item.status === "waiting" && item.gate), "Texte de validation hors pause de validation");
+		assert(item.retryable || item.status === "alert", "Nœud non relançable hors alerte");
 		assert(item.status !== "running" || owner.state !== "draft", "Nœud en cours dans une pipeline en brouillon");
 		assert(item.agentId === null || nodeSessions.get(item.agentId)?.nodeId === item.id, "Session de nœud absente du registre");
 	}
@@ -317,7 +332,7 @@ function validateDeps(owner: pipeline, nodeId: string | null, deps: string[]): v
 		throw new Error("Dépendance circulaire refusée");
 }
 
-export function createNode(sessionID: string, pipelineId: string, name: string, agentType: string, prompt: string, files: string[], deps: string[], gate: boolean): node
+export function createNode(sessionID: string, pipelineId: string, name: string, agentType: string, prompt: string, files: string[], deps: string[], gate: boolean, silent: boolean): node
 {
 	if (name === "")
 		throw new Error("Le nom du nœud ne peut pas être vide");
@@ -341,6 +356,14 @@ export function createNode(sessionID: string, pipelineId: string, name: string, 
 		agentId:	null,
 		error:		null,
 		gate,
+		gateText:	null,
+		gateRound:	0,
+		handoff:	null,
+		silent,
+		attempts:	0,
+		retryable:	true,
+		retryNote:	null,
+		conclusion:	null,
 	};
 	owner.nodes.push(created);
 	refreshDone(owner);
@@ -358,7 +381,7 @@ export function listNodes(sessionID: string, pipelineId: string): node[]
 	return getPipeline(sessionID, pipelineId).nodes;
 }
 
-export function updateNode(sessionID: string, id: string, changes: { name?: string; agentType?: string; prompt?: string; files?: string[]; deps?: string[]; status?: nodeStatus; gate?: boolean }): node
+export function updateNode(sessionID: string, id: string, changes: { name?: string; agentType?: string; prompt?: string; files?: string[]; deps?: string[]; status?: nodeStatus; gate?: boolean; silent?: boolean }): node
 {
 	if (changes.name !== undefined && changes.name === "")
 		throw new Error("Le nom du nœud ne peut pas être vide");
@@ -399,6 +422,8 @@ export function updateNode(sessionID: string, id: string, changes: { name?: stri
 		found.status = changes.status;
 	if (changes.gate === true)
 		found.gate = true;
+	if (changes.silent !== undefined)
+		found.silent = changes.silent;
 	assertGateLinksKept(owner, linksBefore);
 	refreshDone(owner);
 	assertPipelineInvariants(owner);
@@ -443,7 +468,7 @@ export function hasRunningNode(owner: pipeline): boolean
 {
 	for (const item of owner.nodes)
 	{
-		if (item.status === "running")
+		if (item.status === "running" || item.status === "waiting")
 			return true;
 	}
 	return false;
@@ -479,8 +504,6 @@ export function startPipeline(sessionID: string, id: string): pipeline
 		throw new Error("Pipeline sans nœud : lancement impossible");
 	for (const item of found.nodes)
 	{
-		if (item.gate)
-			throw new Error("Pipeline avec arrêt de validation : lancement en étape 3");
 		if (item.status !== "todo")
 			throw new Error(`Nœud qui n'est pas à faire : ${item.name}`);
 	}
@@ -520,6 +543,8 @@ export function markLaunching(ref: nodeRef): void
 	ref.found.status = "running";
 	ref.found.agentId = null;
 	ref.found.error = null;
+	ref.found.attempts += 1;
+	ref.found.conclusion = null;
 	assertPipelineInvariants(ref.owner);
 }
 
@@ -536,14 +561,74 @@ export function attachSession(ref: nodeRef, sessionID: string): void
 	assertPipelineInvariants(ref.owner);
 }
 
-export function finishNode(ref: nodeRef, status: "done" | "alert", error: string | null): void
+export function finishNode(ref: nodeRef, status: "done" | "alert", error: string | null, retryable: boolean): void
 {
 	assert(ref.found.status === "running", "Fin d'un nœud qui n'est pas en cours");
 	assert((status === "alert") === (error !== null), "Erreur incohérente avec l'état final");
 	ref.found.status = status;
 	ref.found.error = error;
+	ref.found.retryable = (status === "done") ? true : retryable;
 	refreshDone(ref.owner);
 	assertPipelineInvariants(ref.owner);
+}
+
+export function pauseNode(ref: nodeRef, reason: string): void
+{
+	assert(ref.found.status === "running", "Pause d'un nœud qui n'est pas en cours");
+	ref.found.status = "waiting";
+	ref.found.error = reason;
+	assertPipelineInvariants(ref.owner);
+}
+
+export function holdNode(ref: nodeRef, text: string, handoff: string): void
+{
+	assert(ref.found.status === "running" && ref.found.gate, "Validation d'un nœud qui n'est pas un arrêt de validation en cours");
+	ref.found.status = "waiting";
+	ref.found.error = "Validation attendue";
+	ref.found.gateText = text;
+	ref.found.handoff = handoff;
+	ref.found.gateRound += 1;
+	assertPipelineInvariants(ref.owner);
+}
+
+export function resumeNode(ref: nodeRef): void
+{
+	assert(ref.found.status === "waiting", "Reprise d'un nœud qui n'est pas en pause");
+	ref.found.status = "running";
+	ref.found.error = null;
+	ref.found.gateText = null;
+	assertPipelineInvariants(ref.owner);
+}
+
+export function retryNode(ref: nodeRef, note: string): void
+{
+	if (ref.owner.state !== "running")
+		throw new Error("Pipeline arrêtée ou non lancée : relance impossible");
+	if (ref.found.status !== "alert")
+		throw new Error("Seul un nœud en échec peut être relancé");
+	if (!ref.found.retryable)
+		throw new Error("Nœud non relançable : interruption par l'utilisateur ou permission refusée");
+	ref.found.status = "todo";
+	ref.found.error = null;
+	ref.found.retryNote = note;
+	refreshDone(ref.owner);
+	assertPipelineInvariants(ref.owner);
+}
+
+export function setConclusion(ref: nodeRef, text: string): void
+{
+	ref.found.conclusion = text;
+}
+
+export function blockedDescendants(owner: pipeline, nodeId: string): node[]
+{
+	const blocked: node[] = [];
+	for (const item of owner.nodes)
+	{
+		if (item.status === "todo" && hasAncestor(owner, item.deps, nodeId))
+			blocked.push(item);
+	}
+	return blocked;
 }
 
 export function stopPipelines(sessionID: string): { agentIds: string[]; stopped: number }
@@ -557,16 +642,17 @@ export function stopPipelines(sessionID: string): { agentIds: string[]; stopped:
 		owner.state = "stopped";
 		for (const item of owner.nodes)
 		{
-			if (item.status !== "running")
+			if (item.status !== "running" && item.status !== "waiting")
 				continue;
 			item.status = "alert";
 			item.error = "arrêté";
+			item.gateText = null;
 			stopped += 1;
 			if (item.agentId !== null)
 				agentIds.push(item.agentId);
 		}
 		for (const item of owner.nodes)
-			assert(item.status !== "running", "Nœud encore en cours après l'arrêt");
+			assert(item.status !== "running" && item.status !== "waiting", "Nœud encore en cours après l'arrêt");
 		assertPipelineInvariants(owner);
 	}
 	assert(agentIds.length <= stopped, "Plus de sessions arrêtées que de nœuds arrêtés");

@@ -1,11 +1,11 @@
 import { Plugin } from "@opencode/plugin/tui";
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 
 import { PipelineRpc } from "./rpc";
 import type { pendingPermission } from "./rpc";
 import { createDialogs } from "./dialogs";
 import { rowsOf } from "./graph-rows";
-import type { pipeline } from "./store";
+import type { nodeRef, pipeline } from "./store";
 
 const MAX_HEIGHT		= 15;
 const TEXT_DIM			= 2;
@@ -24,7 +24,10 @@ export default Plugin.define(
 		const [permissions, setPermissions] = createSignal<pendingPermission[]>([]);
 		const asked = new Set<string>();
 		const queue: pendingPermission[] = [];
-		const alerts: { pipeline: string; node: string; error: string; }[] = [];
+		const alerts: { pipeline: string; node: string; error: string; blocked?: string[]; paused?: boolean; ownerSessionID: string; pipelineId: string; }[] = [];
+		const dismissed = new Set<string>();
+		let shown: { key: string | null; requestID: string | null; ownerSessionID: string; pipelineId: string; } | null = null;
+		let preempted = false;
 		let asking = false;
 		let version = 0;
 
@@ -38,21 +41,131 @@ export default Plugin.define(
 			return false;
 		}
 
+		function currentSession(): string | undefined
+		{
+			const route = context.ui.router.current();
+			if (route.type !== "session")
+				return undefined;
+			return route.sessionID;
+		}
+
+		function ancestors(sessionID: string): string[]
+		{
+			const chain: string[] = [];
+			for (let current = context.data.session.get(sessionID)?.parentID; typeof current === "string" && current !== "" && current !== sessionID && !chain.includes(current); current = context.data.session.get(current)?.parentID)
+				chain.push(current);
+			return chain;
+		}
+
+		function isLinked(ownerSessionID: string, pipelineId: string): boolean
+		{
+			const sessionID = currentSession();
+			if (sessionID === undefined)
+				return false;
+			if (sessionID === ownerSessionID)
+				return true;
+			const chain = ancestors(sessionID);
+			for (const owner of pipelines())
+			{
+				if (owner.id !== pipelineId)
+					continue;
+				for (const item of owner.nodes)
+				{
+					if (item.agentId === sessionID)
+						return true;
+					if (item.agentId !== null && chain.includes(item.agentId))
+						return true;
+				}
+			}
+			return false;
+		}
+
+		function gateKey(ref: nodeRef): string
+		{
+			return `${ref.found.agentId}:${ref.found.gateRound}`;
+		}
+
+		function linkedGates(): nodeRef[]
+		{
+			const gates: nodeRef[] = [];
+			for (const owner of pipelines())
+			{
+				if (!isLinked(owner.sessionID, owner.id))
+					continue;
+				for (const item of owner.nodes)
+				{
+					if (item.gateText !== null && item.agentId !== null)
+						gates.push({ owner, found: item });
+				}
+			}
+			return gates;
+		}
+
+		function nextGate(): nodeRef | undefined
+		{
+			for (const ref of linkedGates())
+			{
+				if (!dismissed.has(gateKey(ref)))
+					return ref;
+			}
+			return undefined;
+		}
+
+		function preempt()
+		{
+			if (shown === null || preempted)
+				return;
+			preempted = true;
+			context.ui.dialog.clear();
+		}
+
 		function enqueue(list: pendingPermission[])
 		{
+			let linked = false;
 			for (const request of list)
 			{
 				if (asked.has(request.id))
 					continue;
 				asked.add(request.id);
 				queue.push(request);
+				if (isLinked(request.ownerSessionID, request.pipelineId))
+					linked = true;
 			}
+			if (linked && shown !== null && shown.key !== null)
+				preempt();
 			void pump();
+		}
+
+		function takePermission(): pendingPermission | undefined
+		{
+			for (let i = queue.length - 1; i >= 0; i--)
+			{
+				if (!isPending(queue[i].id))
+					queue.splice(i, 1);
+			}
+			for (let i = 0; i < queue.length; i++)
+			{
+				if (isLinked(queue[i].ownerSessionID, queue[i].pipelineId))
+					return queue.splice(i, 1)[0];
+			}
+			return undefined;
+		}
+
+		function takeAlert()
+		{
+			for (let i = 0; i < alerts.length; i++)
+			{
+				if (isLinked(alerts[i].ownerSessionID, alerts[i].pipelineId))
+					return alerts.splice(i, 1)[0];
+			}
+			return undefined;
 		}
 
 		async function askPermission(request: pendingPermission)
 		{
 			const resources: string[] = Array.isArray(request.resources) ? request.resources : [];
+			preempted = false;
+			shown = { key: null, requestID: request.id, ownerSessionID: request.ownerSessionID, pipelineId: request.pipelineId };
 			const decision = await dialogs.choice(
 			{
 				required:	true,
@@ -64,9 +177,16 @@ export default Plugin.define(
 					{ title: "Toujours autoriser", value: "always" },
 					{ title: "Refuser", value: "reject" },
 				],
+				dismissed:	() => preempted,
 			});
+			shown = null;
 			if (decision === undefined)
 			{
+				if (preempted)
+				{
+					queue.unshift(request);
+					return;
+				}
 				asked.delete(request.id);
 				setTimeout(() => enqueue([request]), RETRY_DELAY);
 				return;
@@ -79,6 +199,37 @@ export default Plugin.define(
 			{
 				context.ui.toast.show({ message: (err instanceof Error) ? err.message : "Erreur Inconnue", variant: "error" });
 				asked.delete(request.id);
+			}
+		}
+
+		async function askGate(ref: nodeRef)
+		{
+			const agentId = ref.found.agentId;
+			if (agentId === null)
+				return;
+			const key = gateKey(ref);
+			preempted = false;
+			shown = { key, requestID: null, ownerSessionID: ref.owner.sessionID, pipelineId: ref.owner.id };
+			const decision = await dialogs.choice(
+			{
+				title:		`Validation : ${ref.owner.name} / ${ref.found.name}`,
+				message:	ref.found.gateText ?? "",
+				options:	[{ title: "Discuter", value: "discuss" }, { title: "Valider", value: "validate" }],
+				dismissed:	() => preempted,
+			});
+			shown = null;
+			if (preempted)
+				return;
+			dismissed.add(key);
+			if (decision !== "validate")
+				return;
+			try
+			{
+				await context.client.rpc(PipelineRpc).gateValidate({ agentId, round: ref.found.gateRound });
+			}
+			catch (err)
+			{
+				context.ui.toast.show({ message: (err instanceof Error) ? err.message : "Erreur Inconnue", variant: "error" });
 			}
 		}
 
@@ -96,22 +247,33 @@ export default Plugin.define(
 			{
 				for (;;)
 				{
-					const request = queue.shift();
+					const request = takePermission();
 					if (request !== undefined)
 					{
-						if (isPending(request.id))
-							await askPermission(request);
+						await askPermission(request);
 						continue;
 					}
-					const alert = alerts.shift();
-					if (alert === undefined)
-						return;
-					await dialogs.choice(
+					const alert = takeAlert();
+					if (alert !== undefined)
 					{
-						title:		`Nœud en alerte : ${alert.pipeline} / ${alert.node}`,
-						message:	alert.error,
-						options:	[{ title: "Fermer", value: "close" }],
-					});
+						preempted = false;
+						shown = { key: null, requestID: null, ownerSessionID: alert.ownerSessionID, pipelineId: alert.pipelineId };
+						await dialogs.choice(
+						{
+							title:		`${(alert.paused === true) ? "Nœud en pause" : "Nœud en alerte"} : ${alert.pipeline} / ${alert.node}`,
+							message:	(alert.blocked !== undefined && alert.blocked.length > 0) ? `${alert.error}\nBranche bloquée : ${alert.blocked.join(", ")}` : alert.error,
+							options:	[{ title: "Fermer", value: "close" }],
+							dismissed:	() => preempted,
+						});
+						shown = null;
+						if (preempted)
+							alerts.unshift(alert);
+						continue;
+					}
+					const gate = nextGate();
+					if (gate === undefined)
+						return;
+					await askGate(gate);
 				}
 			}
 			catch (err)
@@ -167,6 +329,40 @@ export default Plugin.define(
 			append: "app",
 			render()
 			{
+				createEffect(() =>
+				{
+					const sessionID = currentSession();
+					if (sessionID !== undefined)
+						ancestors(sessionID);
+					permissions();
+					const list = pipelines();
+					if (shown !== null)
+					{
+						let stale = !isLinked(shown.ownerSessionID, shown.pipelineId) || (shown.requestID !== null && !isPending(shown.requestID));
+						if (shown.key !== null)
+						{
+							for (const request of queue)
+							{
+								if (isPending(request.id) && isLinked(request.ownerSessionID, request.pipelineId))
+									stale = true;
+							}
+							let exists = false;
+							for (const owner of list)
+							{
+								for (const item of owner.nodes)
+								{
+									if (item.gateText !== null && item.agentId !== null && gateKey({ owner, found: item }) === shown.key)
+										exists = true;
+								}
+							}
+							if (!exists)
+								stale = true;
+						}
+						if (stale)
+							preempt();
+					}
+					untrack(() => void pump());
+				});
 				context.keymap.layer(() =>
 				({
 					mode:		"global",
@@ -227,7 +423,7 @@ export default Plugin.define(
 								const confirmed = await dialogs.confirm(
 								{
 									title:		"Arrêter les pipelines",
-									message:	"Les nœuds en cours de ce chat seront interrompus et passeront en alerte (motif : arrêté). Les nœuds à faire restent à faire et aucun nouveau nœud ne sera lancé. Confirmer ?",
+									message:	"Les nœuds en cours ou en pause de ce chat seront interrompus et passeront en alerte (motif : arrêté). Les nœuds à faire restent à faire et aucun nouveau nœud ne sera lancé. Confirmer ?",
 								});
 								if (confirmed !== true)
 									return;
@@ -245,6 +441,25 @@ export default Plugin.define(
 								{
 									context.ui.toast.show({ message: (err instanceof Error) ? err.message : "Erreur Inconnue", variant: "error" });
 								}
+							},
+						},
+						{
+							id:			"flow.gate",
+							title:		"Rouvrir les validations",
+							group:		"Session",
+							palette:	true,
+							slash:		{ name: "flow-gate" },
+							run()
+							{
+								const gates = linkedGates();
+								if (gates.length === 0)
+								{
+									context.ui.toast.show({ message: "Aucune validation en attente", variant: "warning" });
+									return;
+								}
+								for (const ref of gates)
+									dismissed.delete(gateKey(ref));
+								void pump();
 							},
 						},
 					],

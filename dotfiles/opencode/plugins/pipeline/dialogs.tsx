@@ -25,6 +25,7 @@ export interface choiceParams
 	message?:	string;
 	options:	choiceOption[];
 	required?:	boolean;
+	dismissed?:	() => boolean;
 }
 
 export interface confirmParams
@@ -49,6 +50,7 @@ interface FrameProps
 	hint:		string;
 	muted:		any;
 	scroll?:	boolean;
+	pageOnly?:	boolean;
 	children?:	JSX.Element;
 }
 
@@ -91,16 +93,18 @@ function Frame(props: FrameProps)
 	let scroller: any;
 	if (props.scroll === true)
 	{
+		const commands: any[] = [];
+		if (props.pageOnly !== true)
+		{
+			commands.push({ bind: "up,k", title: "Défiler vers le haut", group: "Dialogue", run: () => scroller?.scrollBy(-1) });
+			commands.push({ bind: "down,j", title: "Défiler vers le bas", group: "Dialogue", run: () => scroller?.scrollBy(1) });
+		}
+		commands.push({ bind: "pageup", title: "Page précédente", group: "Dialogue", run: () => scroller?.scrollBy(-page()) });
+		commands.push({ bind: "pagedown", title: "Page suivante", group: "Dialogue", run: () => scroller?.scrollBy(page()) });
 		props.keymap.layer(() => (
 		{
 			mode:		"modal",
-			commands:
-			[
-				{ bind: "up,k", title: "Défiler vers le haut", group: "Dialogue", run: () => scroller?.scrollBy(-1) },
-				{ bind: "down,j", title: "Défiler vers le bas", group: "Dialogue", run: () => scroller?.scrollBy(1) },
-				{ bind: "pageup", title: "Page précédente", group: "Dialogue", run: () => scroller?.scrollBy(-page()) },
-				{ bind: "pagedown", title: "Page suivante", group: "Dialogue", run: () => scroller?.scrollBy(page()) },
-			],
+			commands,
 		}));
 	}
 	return (
@@ -197,25 +201,30 @@ export function createDialogs(context: any)
 
 	async function choice(params: choiceParams): Promise<string | undefined>
 	{
-		let hint = (params.required === true) ? "flèches et entrée, réponse obligatoire" : "flèches et entrée, esc pour annuler";
+		const scrollHint = (params.message !== undefined) ? ", pageup/pagedown pour défiler" : "";
+		let hint = ((params.required === true) ? "flèches et entrée, réponse obligatoire" : "flèches et entrée, esc pour annuler") + scrollHint;
 		for (;;)
 		{
 			const answer = await new Promise<string | undefined>((resolve) =>
 			{
 				open(() => (
-					<Frame title={params.title} message={params.message} hint={hint} muted={muted()}>
+					<Frame keymap={context.keymap} title={params.title} message={params.message} hint={hint} muted={muted()} scroll pageOnly>
 						<ChoiceList keymap={context.keymap} options={params.options} rest={rest()} locked={locked()} selected={selected()} onSelect={resolve} onCancel={() => resolve(undefined)} />
 					</Frame>
 				));
 			});
+			if (params.dismissed?.() === true)
+				return undefined;
 			if (answer !== undefined || params.required !== true)
 			{
 				context.ui.dialog.clear();
 				return answer;
 			}
-			hint = "Réponse obligatoire : choisis une option avec entrée";
+			hint = "Réponse obligatoire : choisis une option avec entrée" + scrollHint;
 			context.ui.dialog.clear();
 			await delay(REOPEN_DELAY_MS);
+			if (params.dismissed?.() === true)
+				return undefined;
 		}
 	}
 

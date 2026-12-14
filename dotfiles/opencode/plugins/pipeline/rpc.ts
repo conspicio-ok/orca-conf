@@ -7,6 +7,7 @@ export type pendingPermission =
 	id:				string;
 	sessionID:		string;
 	ownerSessionID:	string;
+	pipelineId:		string;
 	pipelineName:	string;
 	nodeName:		string;
 	action:			string;
@@ -71,6 +72,17 @@ export const PipelineRpc = Rpc.define(
 			},
 			output:	{ type: "object" },
 		},
+		gateValidate:
+		{
+			input:
+			{
+				type:					"object",
+				properties:				{ agentId: { type: "string" }, round: { type: "number" } },
+				required:				["agentId", "round"],
+				additionalProperties:	false,
+			},
+			output:	{ type: "object" },
+		},
 	},
 	events:
 	{
@@ -88,8 +100,8 @@ export const PipelineRpc = Rpc.define(
 			schema:
 			{
 				type:		"object",
-				properties:	{ pipeline: { type: "string" }, node: { type: "string" }, error: { type: "string" } },
-				required:	["pipeline", "node", "error"],
+				properties:	{ pipeline: { type: "string" }, node: { type: "string" }, error: { type: "string" }, blocked: { type: "array", items: { type: "string" } }, paused: { type: "boolean" }, ownerSessionID: { type: "string" }, pipelineId: { type: "string" } },
+				required:	["pipeline", "node", "error", "ownerSessionID", "pipelineId"],
 			},
 		},
 	},

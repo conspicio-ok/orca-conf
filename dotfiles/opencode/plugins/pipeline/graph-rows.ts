@@ -10,6 +10,7 @@ export interface chip extends graphNode
 	name:	string;
 	status:	string;
 	gate:	boolean;
+	attempts?:	number;
 }
 
 interface nodeState
@@ -34,7 +35,8 @@ function stateOf(status: string): nodeState
 
 function labelOf(item: chip): string
 {
-	return ` ${stateOf(item.status).mark} ${item.name} `;
+	const suffix = (item.attempts ?? 0) > 1 ? ` (${item.attempts})` : "";
+	return ` ${stateOf(item.status).mark} ${item.name}${suffix} `;
 }
 
 function tailOf(item: chip): string
