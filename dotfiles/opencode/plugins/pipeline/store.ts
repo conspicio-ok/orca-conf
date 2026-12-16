@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { isAbsolute } from "node:path";
 
 export const NODE_STATUSES = ["todo", "running", "waiting", "alert", "done"] as const;
 
@@ -7,6 +8,16 @@ export type nodeStatus = typeof NODE_STATUSES[number];
 export const PIPELINE_STATES = ["draft", "running", "stopped"] as const;
 
 export type pipelineState = typeof PIPELINE_STATES[number];
+
+export type exchange =
+{
+	attempt:	number;
+	parent:		string;
+	path:		string | null;
+	reason:		string;
+	accepted:	boolean | null;
+	reply:		string;
+};
 
 export type node =
 {
@@ -28,6 +39,7 @@ export type node =
 	retryable:	boolean;
 	retryNote:	string | null;
 	conclusion:	string | null;
+	exchanges:	exchange[];
 };
 
 export type pipeline =
@@ -364,6 +376,7 @@ export function createNode(sessionID: string, pipelineId: string, name: string, 
 		retryable:	true,
 		retryNote:	null,
 		conclusion:	null,
+		exchanges:	[],
 	};
 	owner.nodes.push(created);
 	refreshDone(owner);
@@ -618,6 +631,31 @@ export function retryNode(ref: nodeRef, note: string): void
 export function setConclusion(ref: nodeRef, text: string): void
 {
 	ref.found.conclusion = text;
+}
+
+export function addExchange(ref: nodeRef, parent: string, path: string | null, reason: string): exchange
+{
+	assert(ref.found.status === "running", "Échange d'un nœud qui n'est pas en cours");
+	assert(reason.trim() !== "", "Échange sans justification");
+	const created: exchange =
+	{
+		attempt:	ref.found.attempts,
+		parent,
+		path,
+		reason,
+		accepted:	null,
+		reply:		"",
+	};
+	ref.found.exchanges.push(created);
+	return created;
+}
+
+export function addFile(ref: nodeRef, path: string): void
+{
+	assert(path !== "" && isAbsolute(path), "Fichier modifiable sans chemin absolu");
+	if (!ref.found.files.includes(path))
+		ref.found.files.push(path);
+	assert(ref.found.files.includes(path), "Fichier absent de la liste après ajout");
 }
 
 export function blockedDescendants(owner: pipeline, nodeId: string): node[]

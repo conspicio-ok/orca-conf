@@ -80,6 +80,25 @@ export default
 
 		const engine = createEngine(ctx, (name, data) => registration.events.emit(name, data));
 
+		const permissionHook = await ctx.permission.hook("evaluate", async (event: any) =>
+		{
+			if (event.action !== "edit" && event.action !== "shell")
+				return;
+			try
+			{
+				const denial = await engine.writeDenial(event.sessionID, event.action, event.resources);
+				if (denial === null)
+					return;
+				event.effect = "deny";
+				event.message = denial;
+			}
+			catch (err)
+			{
+				event.effect = "deny";
+				event.message = `Vérification des fichiers modifiables impossible : ${errorMessage(err)}`;
+			}
+		});
+
 		async function rootSession(sessionID: string): Promise<string>
 		{
 			if (isNodeSession(sessionID))
@@ -269,7 +288,7 @@ export default
 						name:		{ type: "string" },
 						agentType:	{ type: "string" },
 						prompt:		{ type: "string" },
-						files:		{ type: "array", items: { type: "string" } },
+						files:		{ type: "array", items: { type: "string" }, description: "Chemins exacts que l'agent peut modifier ; liste vide : aucune écriture possible" },
 						deps:		{ type: "array", items: { type: "string" }, description: "Parents : id ou nom" },
 						gate:		{ type: "boolean" },
 						silent:		{ type: "boolean", description: "true si l'agent n'a pas à rédiger de réponse : ni blocs de sortie ni pause" },
@@ -389,7 +408,7 @@ export default
 						name:		{ type: "string" },
 						agentType:	{ type: "string" },
 						prompt:		{ type: "string" },
-						files:		{ type: "array", items: { type: "string" } },
+						files:		{ type: "array", items: { type: "string" }, description: "Chemins exacts que l'agent peut modifier ; liste vide : aucune écriture possible" },
 						deps:		{ type: "array", items: { type: "string" }, description: "Parents : id ou nom" },
 						status:		{ type: "string", enum: NODE_STATUSES },
 						gate:		{ type: "boolean" },
@@ -441,6 +460,28 @@ export default
 					deleteNode(await rootSession(context.sessionID), input.id);
 					engine.publish();
 					return { content: `Nœud supprimé : ${input.id}` };
+				},
+			});
+			editor.add(
+			{
+				name:			"node_ask",
+				description:	"Réservé à un agent de nœud : demande à un parent l'ajout d'un fichier modifiable ou une révision du plan ; 5 échanges par sujet",
+				input:
+				{
+					type:					"object",
+					properties:
+					{
+						path:	{ type: "string", description: "Fichier à ajouter ; absent : le plan" },
+						reason:	{ type: "string", description: "Justification" },
+						to:		{ type: "string", description: "Parent : id ou nom" },
+					},
+					required:				["reason"],
+					additionalProperties:	false,
+				},
+				options:		OPTIONS,
+				execute:		async (input: any, context: any) =>
+				{
+					return { content: await engine.consult(context.sessionID, input) };
 				},
 			});
 		});
@@ -515,6 +556,10 @@ export default
 		return () =>
 		{
 			controller.abort();
+			void permissionHook.dispose().catch((err: unknown) =>
+			{
+				console.error(`Libération du hook de permission impossible : ${errorMessage(err)}`);
+			});
 			engine.dispose();
 		};
 	},

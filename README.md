@@ -11,7 +11,7 @@
 Pour cacher le dossier de conf :
 ```bash
 git clone git@github.com:conspicio-ok/orca-conf.git ~/.orca-conf
-cd .orca-conf
+cd ~/.orca-conf
 ```
 
 Sur desktop :
@@ -22,6 +22,14 @@ Sur laptop :
 ```bash
 ansible-playbook -i inventory.ini public.yml --limit laptop
 ```
+
+Depuis une autre machine, vers une cible en SSH (exemple : laptop en `192.168.43.169`) :
+```bash
+ansible-playbook -i inventory.ini -i "192.168.43.169," -u conspicio -e aur_helper=yay -e @host_vars/laptop.yml --limit 192.168.43.169 public.yml
+```
+Prérequis côté cible : `sshd` actif, clé publique de la machine de contrôle dans `authorized_keys`,
+`python` installé (`pacman -S python`) : tous les modules Ansible en dépendent, sans lui le playbook échoue avec `rc=127`. `--limit` est obligatoire : les plays ciblent `all`. `-e @host_vars/<machine>.yml`
+remplace les variables machine, absentes pour un hôte inline.
 
 ### Options interactives (`public.yml`)
 
@@ -110,7 +118,7 @@ Installation manuelle, hors ansible.
 | `foot` | terminal lancé par `opencode.desktop` |
 | Logseq (graphe base de données) | utilisé par l'agent `mathilde` |
 | `~/CLAUDE.md`, `~/CLAUDE.local.md` | prompt système de l'agent `orca` |
-| `~/context/skills/` (`common.md`, `lang-*`) | conventions lues par l'agent `roger` |
+| `~/.config/opencode/skills/lang-*` | conventions par langage lues par l'agent `roger` ; règles communes dans `agents/roger.md` |
 | `~/memory/` | mémoire lue par les agents |
 
 ### Installation
@@ -175,5 +183,5 @@ clé avec `opencode service set env`.
 
 ### Premier lancement
 
-`orca` et `roger` n'ont pas de modèle déclaré : `/connect` puis `/models` dans l'interface.
+`roger` utilise `mistral/zai-glm-5-3-flash#high`, déclaré dans `agents/roger.md`. `orca` utilise le modèle par défaut de `opencode.jsonc`.
 
