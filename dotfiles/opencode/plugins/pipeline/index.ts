@@ -465,15 +465,15 @@ export default
 			editor.add(
 			{
 				name:			"node_ask",
-				description:	"Réservé à un agent de nœud : demande à un parent l'ajout d'un fichier modifiable ou une révision du plan ; 5 échanges par sujet",
+				description:	"Réservé à un agent de nœud : demande à un autre nœud de la pipeline (parent ou pair) l'ajout d'un fichier modifiable (avec path), ou pose une question sur son travail (sans path) ; 5 échanges par sujet",
 				input:
 				{
 					type:					"object",
 					properties:
 					{
-						path:	{ type: "string", description: "Fichier à ajouter ; absent : le plan" },
+						path:	{ type: "string", description: "Fichier à ajouter ; absent : simple question" },
 						reason:	{ type: "string", description: "Justification" },
-						to:		{ type: "string", description: "Parent : id ou nom" },
+						to:		{ type: "string", description: "Nœud : id ou nom" },
 					},
 					required:				["reason"],
 					additionalProperties:	false,

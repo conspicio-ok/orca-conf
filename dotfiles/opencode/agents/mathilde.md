@@ -1,7 +1,7 @@
 ---
 description: Agent mémoire (cours dans Logseq) - tout accès à la mémoire passe par lui. À lancer pour lire, chercher ou écrire dans la mémoire.
 mode: all
-model: mistral/mistral-large-4
+model: mistral/mistral-5-flash
 permissions:
   - action: "*"
     resource: "*"
