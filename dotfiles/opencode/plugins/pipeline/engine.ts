@@ -953,20 +953,6 @@ export function createEngine(ctx: any, emit: (event: string, data: any) => void)
 		return toolFailure(contextMessages(await ctx.session.context({ sessionID })));
 	}
 
-	async function treeFailure(sessionID: string, descendants: session[]): Promise<string | null>
-	{
-		const own = await sessionFailure(sessionID, sessionID);
-		if (own !== null)
-			return own;
-		for (const child of descendants)
-		{
-			const failure = await sessionFailure(sessionID, child.id);
-			if (failure !== null)
-				return `Sous-agent ${clean(child.title ?? child.id)} : ${failure}`;
-		}
-		return null;
-	}
-
 	async function succeed(sessionID: string): Promise<void>
 	{
 		if (disposed)
@@ -978,7 +964,7 @@ export function createEngine(ctx: any, emit: (event: string, data: any) => void)
 		try
 		{
 			const descendants = await listDescendants(sessionID);
-			const failure = await treeFailure(sessionID, descendants);
+			const failure = await sessionFailure(sessionID, sessionID);
 			if (failure !== null)
 			{
 				finish(sessionID, "alert", failure);
@@ -1030,7 +1016,7 @@ export function createEngine(ctx: any, emit: (event: string, data: any) => void)
 		const ref = liveRef(nodeSessionID);
 		if (ref === null)
 			return;
-		if (error !== null)
+		if (error !== null && sessionID === nodeSessionID)
 		{
 			let failures = errors.get(nodeSessionID);
 			if (failures === undefined)

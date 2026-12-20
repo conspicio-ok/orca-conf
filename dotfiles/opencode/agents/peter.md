@@ -44,16 +44,16 @@ permissions:
     resource: "http*://169.254.*"
     effect: deny
   - action: read
-    resource: "$HOME/.config/opencode/peter/*"
+    resource: "~/.config/opencode/peter/*"
     effect: allow
   - action: external_directory
-    resource: "$HOME/.config/opencode/peter/*"
+    resource: "~/.config/opencode/peter/*"
     effect: allow
   - action: read
-    resource: "$HOME/.orca-conf/dotfiles/opencode/peter/*"
+    resource: "~/.orca-conf/dotfiles/opencode/peter/*"
     effect: allow
   - action: external_directory
-    resource: "$HOME/.orca-conf/dotfiles/opencode/peter/*"
+    resource: "~/.orca-conf/dotfiles/opencode/peter/*"
     effect: allow
 ---
 
