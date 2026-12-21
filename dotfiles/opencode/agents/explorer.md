@@ -1,7 +1,7 @@
 ---
 description: Collecte d'information en lecture seule - recherche de fichiers, lecture de code, recherche dans ~/memory/. À utiliser quand le relevé demande plusieurs greps ou lectures, ou une recherche large. Pas pour une clé exacte connue.
 mode: subagent
-model: mistral/mistral-small-2603
+model: claude-agent/haiku#medium
 permissions:
   - action: "*"
     resource: "*"

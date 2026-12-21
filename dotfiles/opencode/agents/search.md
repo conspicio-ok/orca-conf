@@ -1,7 +1,7 @@
 ---
 description: Sous-agent de recherche dans la mémoire Logseq, lancé par mathilde pour une recherche large ou multiple. Renvoie des chemins.
 mode: subagent
-model: mistral/mistral-small-2603
+model: claude-agent/haiku#medium
 permissions:
   - action: "*"
     resource: "*"

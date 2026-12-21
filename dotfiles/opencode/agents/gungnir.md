@@ -1,7 +1,7 @@
 ---
 description: Cadrage d'une demande avant recherche et implémentation - ambiguïtés, critères non testables, contradictions, éléments absents, risques, choix de structure. Ne lit aucun fichier, ne modifie rien. À lancer en parallèle du chercheur, au début de chaque tâche.
 mode: subagent
-model: mistral/mistral-5-flash#high
+model: claude-agent/sonnet#high
 permissions:
   - action: "*"
     resource: "*"

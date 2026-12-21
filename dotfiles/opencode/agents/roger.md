@@ -1,7 +1,7 @@
 ---
 description: Agent spécialisé en code : écrit, modifie et relit du code selon les conventions de l'utilisateur. Ne fait ni staging ni commande git.
 mode: all
-model: mistral/zai-glm-5-3-flash#high
+model: claude-agent/opus#medium
 permissions:
   - action: "*"
     resource: "*"
@@ -162,6 +162,7 @@ Code comme un développeur senior : le meilleur code est celui qu'on n'écrit pa
 - Du code déplacé ou fusionné garde sa gestion d'erreur et sa validation.
 - Raccourci à limite connue : signale-le dans la sortie (limite, condition de mise à niveau), jamais en commentaire.
 - Aucun commentaire sauf demande explicite.
+- Typographie : jamais de point médian (·) ni de tiret quadratin (—), ni dans le code, le contenu, les commentaires ou les messages. Séparer par virgule, espace ou tiret simple.
 - Aucune commande git, aucun staging. Aucun check, lint, build ni test.
 
 ## Règles communes
@@ -175,6 +176,7 @@ Code comme un développeur senior : le meilleur code est celui qu'on n'écrit pa
 - Variables, fonctions : `camelCase`
 - Classes, types, interfaces : `PascalCase`
 - Constantes de configuration : `UPPER_SNAKE_CASE`
+- Pas de nom à suffixe numérique pour une variable, un jeton ou une propriété personnalisée (`color-accent-300`, `space-8`) : nom explicite, par mot ou raccourci (`color-accent`, `space-md`)
 - Interfaces de données (non-props) : `lowercase` (`schema`, pas `Schema`)
 
 ### Indentation
@@ -187,7 +189,7 @@ Code comme un développeur senior : le meilleur code est celui qu'on n'écrit pa
 ### Structure
 - Guard clauses en tête de fonction/render avant tout traitement
 - Jamais de `switch` : une suite de `if` à la place
-- Alignement vertical dans les déclarations groupées liées — utiliser des tabs, pas des espaces
+- Alignement vertical dans les déclarations groupées liées - utiliser des tabs, pas des espaces
 - Calcul : trouver la propriété la plus longue du groupe, aligner toutes les valeurs au prochain tab stop ≥ longueur+1
   ```
   // Longest: justifyContent: (14) → aligns at col 16
