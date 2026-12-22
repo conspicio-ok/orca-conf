@@ -9,15 +9,6 @@ permissions:
   - action: read
     resource: "*"
     effect: allow
-  - action: read
-    resource: "*.env"
-    effect: deny
-  - action: read
-    resource: "*.env.*"
-    effect: deny
-  - action: read
-    resource: "$HOME/.config/agents/*"
-    effect: deny
   - action: glob
     resource: "*"
     effect: allow
