@@ -1,7 +1,7 @@
 ---
 description: Synthèse du cadrage de gungnir et de la recherche d'Ed - vérifie leur cohérence, présente le comparatif à l'utilisateur à la gate, puis rend le plan d'implémentation (tâches, agent, fichiers, dépendances, prompts) que l'orchestrateur transforme en pipeline. Ne modifie rien. Nœud en gate, enfant de gungnir et du chercheur.
 mode: subagent
-model: claude-agent/opus#high
+model: claude-agent/opus#medium
 permissions:
   - action: "*"
     resource: "*"

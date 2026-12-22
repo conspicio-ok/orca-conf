@@ -1,7 +1,7 @@
 ---
 description: Recherche de solutions pour une demande - existant dans le dépôt d'abord, puis options externes (code à ajouter, bibliothèque, service prêt), benchs et comparatif. Lecture seule sur le dépôt. Nœud chercheur, en parallèle de gungnir.
 mode: subagent
-model: claude-agent/opus#medium
+model: claude-agent/opus#low
 permissions:
   - action: "*"
     resource: "*"

@@ -1,7 +1,7 @@
 ---
 description: Agent spécialisé en code : écrit, modifie et relit du code selon les conventions de l'utilisateur. Ne fait ni staging ni commande git.
 mode: all
-model: claude-agent/opus#medium
+model: claude-agent/opus#low
 permissions:
   - action: "*"
     resource: "*"
