@@ -23,6 +23,8 @@ const MAX_ERROR_LINES =					3;
 const MAX_SUGGESTION_CHARS =			1000;
 const ASK_TIMEOUT_MS =					300000;
 const MAX_EXCHANGES =					5;
+const SHELL_AGENTS =					["argos-cadrage", "argos-proprete", "argos-securite", "argos-asserts", "argos-execution"];
+const SHELL_META =						/[;&|`$<>\n]/;
 const MAX_REASON_CHARS =				1000;
 const CHILDREN_TAG =					"pour-enfants";
 const CONCLUSION_TAG =					"pour-conclusion";
@@ -1580,7 +1582,13 @@ export function createEngine(ctx: any, emit: (event: string, data: any) => void)
 		if (ref === null)
 			return null;
 		if (action === "shell")
-			return "Shell interdit à un agent de nœud";
+		{
+			if (!SHELL_AGENTS.includes(ref.found.agentType))
+				return "Shell interdit à un agent de nœud";
+			if (resources.some((resource) => SHELL_META.test(resource)))
+				return "Enchaînement, pipe, redirection et substitution interdits";
+			return null;
+		}
 		if (resources.length === 0)
 			return "Écriture refusée : aucun chemin indiqué";
 		if (ref.found.files.length === 0)

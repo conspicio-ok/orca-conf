@@ -1,4 +1,0 @@
-## Domaines bannis
-
-- aucun
-

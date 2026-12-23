@@ -73,9 +73,6 @@
       "resource": "*",
       "effect": "ask"
     }
-  ],
-  "experimental": {
-    "subagent_depth": 2
-  }
+  ]
 }
 
